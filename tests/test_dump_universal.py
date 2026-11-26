@@ -235,3 +235,8 @@ def test_dump_json_naive_datetime_error_type(backend: str) -> None:
         pytest.importorskip("pydantic_core" if backend == "pydantic" else backend)
     with pytest.raises(JsonDumpError):
         dump_json({"t": dt.datetime(2024, 1, 1)}, backend=backend)  # type: ignore[arg-type]
+
+
+def test_dump_json_indent_override():
+    """An explicit indent kwarg must override the JSON default instead of clashing."""
+    assert dump({"a": 1}, "json", indent=False) == '{"a":1}'
