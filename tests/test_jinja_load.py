@@ -275,3 +275,22 @@ def test_jinja_tag_constructor_error(basic_jinja_env: minijinja.Environment) -> 
 
     with pytest.raises(JinjaConstructionError):
         yaml.load('bad: !JINJA "{{ invalid"', Loader=loader_cls)
+
+
+def test_jinja_tag_nested_collections(basic_jinja_env: minijinja.Environment) -> None:
+    """!JINJA on a mapping or sequence keeps (and renders) its nested collections."""
+    loader_cls = utils.create_subclass(yaml.SafeLoader)
+    register_jinja_constructor(loader_cls, basic_jinja_env)  # type: ignore[arg-type]
+
+    yaml_text = dedent("""
+        m: !JINJA
+          inner:
+            greet: "Hi {{ name }}"
+          items: ["{{ name }}"]
+        s: !JINJA
+          - ["{{ name }}"]
+    """)
+    assert yaml.load(yaml_text, Loader=loader_cls) == {
+        "m": {"inner": {"greet": "Hi John"}, "items": ["John"]},
+        "s": [["John"]],
+    }
