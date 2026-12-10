@@ -1,0 +1,89 @@
+[build-system]
+requires = ["maturin>=1.16,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "configz"
+description = "Load config files (YAML 1.2, JSON, TOML, INI) with !ENV, !include, INHERIT and templates"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.14"
+dynamic = ["version"]
+dependencies = []
+keywords = ["config", "yaml", "toml", "json", "ini", "include", "inherit", "serialization"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Software Development",
+    "Topic :: Utilities",
+    "Typing :: Typed",
+]
+
+[project.optional-dependencies]
+remote = ["universal_pathlib", "fsspec"]
+minijinja = ["minijinja"]
+rich = ["rich"]
+
+[project.urls]
+Homepage = "https://github.com/phil65/yamling"
+Repository = "https://github.com/phil65/yamling"
+Issues = "https://github.com/phil65/yamling/issues"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+    "minijinja",
+    "universal_pathlib",
+    "fsspec",
+    "rich",
+    "pydantic>=2.12",
+    "ruff==0.17.6",
+    "ty",
+]
+
+[tool.maturin]
+features = ["pyo3/extension-module"]
+python-source = "python"
+module-name = "configz._configz"
+
+[tool.pytest]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+preview = true
+
+[tool.ruff.lint]
+select = ["ANN", "B", "E", "F", "I", "PL", "PT", "RUF", "SIM", "TC", "UP", "W"]
+ignore = [
+    "any-type",
+    "magic-value-comparison",
+    "ambiguous-unicode-character-string",
+    # Optional dependencies (fsspec, upath, rich, pydantic) are imported lazily.
+    "import-outside-top-level",
+    # The keyword-heavy signatures are configz 3's public API.
+    "too-many-arguments",
+    "too-many-positional-arguments",
+]
+
+[tool.uv]
+# Rebuild the extension when the Rust sources change.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../configz/Cargo.toml" },
+    { file = "../configz/src/**/*.rs" },
+]
+
+[tool.ty.src]
+include = ["python", "tests"]
+
+[tool.ty.environment]
+python-version = "3.14"
