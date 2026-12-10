@@ -1,9 +1,9 @@
 name: Dependabot auto-merge
 
-# Merge Dependabot PRs (GitHub Actions bumps) after the Build workflow passed on them.
+# Merge Dependabot PRs (GitHub Actions bumps) after the CI workflow passed on them.
 on:
   workflow_run:
-    workflows: [Build]
+    workflows: [CI]
     types: [completed]
 
 permissions:

@@ -145,12 +145,29 @@ configz 3's names and keyword arguments where they still make sense: `load_yaml`
 `SupportedFormats`, `FormatType`, `verify_type`. Dropped: `get_loader`, `LoaderType`,
 loader classes as `mode`, the provider classes. Details in the task brief.
 
-## Round 3 (coordinator)
+## Round 3 (coordinator, done 2026-12-10)
 
-Remove the configz 3 Python package at the root (src/, tests/, pyproject.toml, uv.lock,
-duties.py, mkdocs/docs), rewrite README and AGENTS.md, CI (`.github/workflows/ci.yml`,
-`release_python.yml` from shlens), Gemini review, then the owner decides on push/release.
-Release needs the PyPI Trusted Publisher for `configz` switched to `release_python.yml`.
+The configz 3 package at the root is removed; README, AGENTS.md, CI and release workflows
+(from shlens) are in place.
+
+Verification beyond the tests: all 1130 YAML files under `~/dev/oss` loaded with PyYAML
+and with configz 4 (unknown tags normalised on both sides). 812 identical; every other
+difference is YAML 1.1 -> 1.2 (`on:` keys of GitHub workflows, `yes`/`no`, a timestamp).
+One real bug found that way and fixed (granit adds a line break to a block scalar at the
+end of the input).
+
+## Open
+
+- **Review:** no Gemini review yet (weekly quota at 7 % on 2026-12-10, resets
+  2026-12-12). One review of the whole range `606dbdd..HEAD` before pushing to main.
+- **Release:** PyPI Trusted Publisher for `configz` -> `release_python.yml` (environment
+  `pypi`); then a GitHub release publishes 4.0.0. crates.io publishing is not set up.
+- **Docs:** the mknodes site (phil65.github.io/yamling) is gone with the old package.
+- **Downstream:** agentpool, schemez, mknodes and llmling still use `yamling` 2.x;
+  switching them to configz 4 is a separate task (YAML 1.2, `YAMLError` base class).
+- **Core ideas from the binding work:** more extensions in `Format::from_extension`
+  (`tml`, `cnf`, ...) for included/inherited files; `expand_env` for YAML (Python does a
+  post-pass today); `#[non_exhaustive]` on `Error`; `Mapping` lookups are linear.
 
 ## Conventions
 

@@ -1,5 +1,6 @@
 [package]
 name = "configz"
+readme = "../../README.md"
 description = "Config file loading with !ENV, !include, INHERIT and template resolution (YAML 1.2, JSON, TOML, INI)"
 version.workspace = true
 edition.workspace = true

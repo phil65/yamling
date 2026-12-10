@@ -1,5 +1,5 @@
 # Keep GitHub Actions up to date: one grouped PR per month, merged automatically
-# by .github/workflows/dependabot-automerge.yml once the Build workflow passes.
+# by .github/workflows/dependabot-automerge.yml once the CI workflow passes.
 
 version: 2
 updates:

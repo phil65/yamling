@@ -39,3 +39,22 @@ YAML follows the 1.2 core schema: `yes`/`no`/`on`/`off` are strings, `0777` is t
 Errors: syntax errors raise `YAMLError` / `JsonLoadError` / `TomlLoadError` (all
 `ParsingError`) with `doc_path`, `line`, `column` and `snippet`; a missing file raises
 `FileNotFoundError`; an `!include`/`INHERIT` cycle raises `CycleError` (a `RecursionError`).
+
+## Differences to configz 3
+
+- **YAML 1.2** instead of PyYAML's 1.1 (see above); PyYAML, pyyaml-include and pydantic are
+  no longer dependencies.
+- **Removed:** `get_loader`, `LoaderType`, loader classes as `mode`, the JSON/TOML provider
+  classes and `backend=`, the "toon" format, `YAMLParser.create_constructor` /
+  `register_with_loader`, `dump_toml(pretty=)`, PyYAML `**kwargs` on `dump_yaml` and
+  configparser kwargs on INI. Unknown keyword arguments raise `TypeError`.
+- **Errors:** `YAMLError` is a `ParsingError` (no longer a `yaml.YAMLError`); a missing
+  `!var` raises `YAMLError` instead of returning a `VariableReference`; `CycleError` is new.
+- **Dumping:** `dump_yaml` keeps insertion order (PyYAML sorted keys; `sort_keys=True`
+  sorts) and writes unicode as-is; naive datetimes are written as ISO strings.
+- **Formats:** TOML datetimes load as strings, integers beyond 64 bits are errors in TOML
+  and become floats in JSON; INI has no `%(name)s` interpolation (keys are still
+  lowercased, like configparser).
+- **Added:** `enable_include` and `inherit_from` on `load_yaml`/`load_yaml_file`,
+  `dump_yaml(sort_keys=)`, `dump_json(allow_unicode=)`; a stream's `.name` also anchors
+  `!include` paths.
