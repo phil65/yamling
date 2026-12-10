@@ -51,6 +51,7 @@ dev = [
 features = ["pyo3/extension-module"]
 python-source = "python"
 module-name = "configz._configz"
+exclude = ["**/__pycache__/**"]
 
 [tool.pytest]
 testpaths = ["tests"]
