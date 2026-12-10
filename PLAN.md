@@ -28,7 +28,8 @@ src/, tests/ (repo root)   configz 3 (Python), kept as the reference until round
   passes a callable (fsspec/upath glue lives in Python). No OpenDAL dependency.
 - Templates: one `Renderer` trait (`render(str) -> str`); `MiniJinjaRenderer` in Rust
   (feature `minijinja`), a Python `minijinja.Environment.render_str` callback in Python.
-- JSON/TOML/INI via serde_json / toml / rust-ini. The Python provider zoo (orjson, msgspec,
+- JSON/TOML via serde_json / toml (`preserve_order`); INI is a hand-written port of
+  configparser's reading rules (spans, Python-compatible; rust-ini differed too much). The Python provider zoo (orjson, msgspec,
   rtoml, ...) and "toon" are dropped.
 
 ## The contract (round 0, done)
