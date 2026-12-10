@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::formats::Format;
 use crate::location::Location;
 use crate::node::Node;
+use crate::resolve::Context;
 use crate::source::{LocalSource, Renderer, Source};
 
 /// Loads documents and applies configz's features. Cheap to clone; build one
@@ -33,6 +34,7 @@ pub struct Loader {
     pub(crate) render_keys: bool,
     pub(crate) inherit: bool,
     pub(crate) inherit_from: Vec<String>,
+    pub(crate) expand_env: bool,
 }
 
 impl Default for Loader {
@@ -56,6 +58,7 @@ impl Loader {
             render_keys: false,
             inherit: false,
             inherit_from: Vec::new(),
+            expand_env: false,
         }
     }
 
@@ -111,17 +114,30 @@ impl Loader {
         self
     }
 
-    /// Load `text`. `location` is where it came from: it anchors relative
-    /// `!include` and `INHERIT` paths and appears in spans and errors.
+    /// Replace `{env:NAME}` / `{env:NAME:default}` in the strings of non-YAML
+    /// documents (YAML has `!ENV`).
+    pub fn expand_env(mut self, on: bool) -> Self {
+        self.expand_env = on;
+        self
+    }
+
+    /// Load `text`. `location` is the document's own location (a file, not a
+    /// directory): relative `!include` and `INHERIT` paths resolve against its
+    /// directory, and it appears in spans and errors. Without a location,
+    /// `INHERIT` is left in the data.
     pub fn load_str(&self, text: &str, format: Format, location: Option<Location>) -> Result<Node> {
-        let _ = (text, format, location);
-        Err(Error::Dump("Loader::load_str is not implemented yet".into()))
+        let mut cx = Context::default();
+        let inherit = self.inherit || !self.inherit_from.is_empty();
+        self.process(text, format, location, &mut cx, inherit, &self.inherit_from)
     }
 
     /// Read `location` through the source and load it. `format`: `None`
     /// picks it from the extension (YAML if unknown).
     pub fn load_file(&self, location: impl Into<Location>, format: Option<Format>) -> Result<Node> {
-        let _ = (location.into(), format);
-        Err(Error::Dump("Loader::load_file is not implemented yet".into()))
+        let location = location.into();
+        let format = format.or_else(|| Format::from_location(&location)).unwrap_or(Format::Yaml);
+        let mut cx = Context::default();
+        let inherit = self.inherit || !self.inherit_from.is_empty();
+        self.load_location(&location, format, &mut cx, inherit, &self.inherit_from)
     }
 }

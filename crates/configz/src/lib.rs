@@ -18,6 +18,7 @@ pub mod formats;
 pub mod loader;
 pub mod location;
 pub mod node;
+mod resolve;
 mod serde_impl;
 pub mod source;
 
@@ -26,6 +27,7 @@ pub use formats::{DumpOptions, Format};
 pub use loader::Loader;
 pub use location::Location;
 pub use node::{Mapping, Mark, Node, Span, Value};
+pub use resolve::merge;
 pub use serde_impl::key_string;
 #[cfg(feature = "minijinja")]
 pub use source::MiniJinjaRenderer;

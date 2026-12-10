@@ -16,3 +16,8 @@ pub fn dump(node: &Node, options: &DumpOptions) -> Result<String> {
     let _ = (node, options);
     Err(Error::Dump("yaml dumping is not implemented yet".into()))
 }
+
+/// TEMPORARY stub (task A replaces this file).
+pub fn resolve_plain(s: &str) -> crate::node::Value {
+    crate::node::Value::Str(s.to_owned())
+}
