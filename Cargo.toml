@@ -15,8 +15,7 @@ configz = { path = "crates/configz" }
 granit-parser = "3.0.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
-toml = "1.2"
-rust-ini = "0.21"
+toml = { version = "1.2", features = ["preserve_order"] }
 minijinja = "3.1"
 thiserror = "2"
 pyo3 = { version = "0.30.1", features = ["abi3-py314"] }

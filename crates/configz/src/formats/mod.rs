@@ -5,6 +5,7 @@
 //! anchors, merge keys); configz features (`!ENV`, `!include`, `INHERIT`, ...)
 //! are applied afterwards by [`crate::Loader`].
 
+mod common;
 pub mod ini;
 pub mod json;
 pub mod toml;
