@@ -923,3 +923,24 @@ fn sort_keys_is_deterministic_and_reparses() {
     assert_eq!(yaml::dump(&back, &o).unwrap(), out);
     assert_eq!(back.as_map().unwrap().len(), n.as_map().unwrap().len());
 }
+
+/// A block scalar that ends the text without a final line break has no
+/// trailing `\n` (YAML 1.2 `b-chomped-last`, libyaml); granit adds one.
+#[test]
+fn block_scalar_at_end_of_input_without_line_break() {
+    let s = |t: &str| {
+        let n = configz::formats::yaml::parse(t, None).unwrap();
+        n.as_map().unwrap().get_str("a").unwrap().as_str().unwrap().to_owned()
+    };
+    assert_eq!(s("a: |\n  x\n  y"), "x\ny");
+    assert_eq!(s("a: |+\n  x"), "x");
+    assert_eq!(s("a: >\n  x\n  y"), "x y");
+    assert_eq!(s("a: |\n  # not a comment"), "# not a comment");
+    assert_eq!(s("a: |\n    indented"), "indented");
+    // Line breaks that are really there are kept.
+    assert_eq!(s("a: |\n  x\n  y\n"), "x\ny\n");
+    assert_eq!(s("a: |\n  x\n# c"), "x\n");
+    assert_eq!(s("a: |\n  x\n  "), "x\n");
+    assert_eq!(s("a: |+\n  x\n\n"), "x\n\n");
+    assert_eq!(s("a: |-\n  x"), "x");
+}

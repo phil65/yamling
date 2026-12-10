@@ -150,7 +150,10 @@ impl<'a> Builder<'a> {
     fn node(&mut self) -> Result<Node> {
         let (event, gspan) = self.next()?;
         match event {
-            Event::Scalar { value, style, anchor_id, tag, .. } => {
+            Event::Scalar { mut value, style, anchor_id, tag, .. } => {
+                if matches!(style, ScalarStyle::Literal { .. } | ScalarStyle::Folded { .. }) {
+                    strip_eof_line_break(value.to_mut(), self.text);
+                }
                 let start = gspan.tag_start().unwrap_or(gspan.start);
                 let span = self.span(start, gspan.end);
                 let node = self.scalar(&value, &style, tag.as_deref(), &gspan, span)?;
@@ -357,6 +360,24 @@ impl<'a> Builder<'a> {
         tag.handle().is_empty()
             && tag.suffix() == "!"
             && gspan.tag_span().and_then(|s| s.slice(self.text)).is_none_or(|raw| raw == "!")
+    }
+}
+
+/// granit-parser 3.0.1 ends a block scalar whose last line is the end of the
+/// input (no final line break) with a `\n` anyway. YAML 1.2 (`b-chomped-last`)
+/// and libyaml/PyYAML produce no line break there, for clip and keep alike.
+/// The scalar is the last thing in the text when the text's final line is its
+/// last content line.
+fn strip_eof_line_break(value: &mut String, text: &str) {
+    if text.ends_with(['\n', '\r']) || !value.ends_with('\n') {
+        return;
+    }
+    let tail = text.rsplit(['\n', '\r']).next().unwrap_or(text).trim_start();
+    if tail.is_empty() {
+        return;
+    }
+    if value[..value.len() - 1].ends_with(tail) {
+        value.pop();
     }
 }
 
