@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["crates/configz", "crates/configz-py"]
+
+[workspace.package]
+version = "4.0.0-dev.0"
+edition = "2024"
+license = "MIT"
+authors = ["Philipp Temminghoff <philipptemminghoff@googlemail.com>"]
+repository = "https://github.com/phil65/yamling"
+rust-version = "1.95"
+
+[workspace.dependencies]
+configz = { path = "crates/configz" }
+granit-parser = "3.0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+toml = "1.2"
+rust-ini = "0.21"
+minijinja = "3.1"
+thiserror = "2"
+pyo3 = { version = "0.30.1", features = ["abi3-py314"] }

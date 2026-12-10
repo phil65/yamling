@@ -21,55 +21,46 @@ repos:
       - id: detect-private-key
       - id: debug-statements
 
-  # Phase 2: Code formatting (auto-fix, system commands)
+  # Phase 2: Rust (the core crate and the binding crate)
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all
+        language: system
+        types: [rust]
+        pass_filenames: false
+      - id: cargo-clippy
+        name: cargo clippy
+        entry: cargo clippy --workspace --all-targets -- -D warnings
+        language: system
+        types_or: [rust, toml]
+        pass_filenames: false
+        require_serial: true
+      - id: cargo-test
+        name: cargo test
+        entry: cargo test --workspace
+        language: system
+        types_or: [rust, toml]
+        pass_filenames: false
+        require_serial: true
+
+  # Phase 3: Python package (crates/configz-py)
   - repo: local
     hooks:
       - id: ruff-format
         name: ruff-format
-        entry: uv run --no-sync ruff format
+        entry: uvx ruff@0.17.6 format
         language: system
         types: [python]
+        files: ^crates/configz-py/
         require_serial: true
-      - id: ruff-fix
-        name: ruff-fix
-        entry: uv run --no-sync ruff check --fix
-        language: system
-        types: [python]
-        require_serial: true
-      - id: tombi-format
-        name: tombi-format
-        entry: uv run --no-sync tombi format pyproject.toml
-        language: system
-        files: ^pyproject\.toml$
-        require_serial: true
-
-  # Phase 3: Linting and type checking (system commands)
-  - repo: local
-    hooks:
       - id: ruff
         name: ruff
-        entry: uv run --no-sync ruff check
+        entry: uvx ruff@0.17.6 check --fix
         language: system
         types: [python]
-        require_serial: true
-      - id: ty
-        name: ty
-        entry: uv run --no-sync ty check
-        language: system
-        types: [python]
-        pass_filenames: false
-        require_serial: true
-
-  # Phase 4: Tests (most expensive, system command)
-  - repo: local
-    hooks:
-      - id: pytest-check
-        name: pytest-check
-        entry: uv run --no-sync pytest
-        language: system
-        types: [python]
-        pass_filenames: false
-        always_run: true
+        files: ^crates/configz-py/
         require_serial: true
 
   # Phase 5: Commit message validation (final)

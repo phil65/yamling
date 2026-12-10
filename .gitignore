@@ -32,3 +32,7 @@ junit.xml
 uv.lock
 # DiskCache cache file
 ./model_cache
+
+# Rust
+/target/
+*.so

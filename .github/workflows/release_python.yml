@@ -1,0 +1,197 @@
+name: Release Python package
+
+# Builds wheels for `configz` (crates/configz-py), per platform an abi3 wheel (CPython >= 3.14)
+# and a free-threaded one (3.14t: the stable ABI isn't available there, PyO3 builds it
+# version-specific), and publishes them to PyPI with Trusted Publishing on a GitHub release. A manual run builds and
+# tests the wheels without publishing.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PACKAGE_DIR: crates/configz-py
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native runners (no cross toolchain needed).
+          - target: x86_64
+            runner: ubuntu-24.04
+          - target: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: ${{ env.PACKAGE_DIR }}
+          target: ${{ matrix.target }}
+          manylinux: "2_28"
+          args: --release --out dist -i python3.14 python3.14t
+          sccache: "true"
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-linux-${{ matrix.target }}
+          path: ${{ env.PACKAGE_DIR }}/dist
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, aarch64]
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Two installs, each by its path: `python3.14` would resolve to the free-threaded one
+      - uses: actions/setup-python@v7
+        id: py
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-python@v7
+        id: py-ft
+        with:
+          python-version: "3.14t"
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: ${{ env.PACKAGE_DIR }}
+          target: ${{ matrix.target }}
+          args: --release --out dist -i ${{ steps.py.outputs.python-path }} ${{ steps.py-ft.outputs.python-path }}
+          sccache: "true"
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-macos-${{ matrix.target }}
+          path: ${{ env.PACKAGE_DIR }}/dist
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Two installs, each by its path: `python3.14` would resolve to the free-threaded one
+      - uses: actions/setup-python@v7
+        id: py
+        with:
+          python-version: "3.14"
+
+      - uses: actions/setup-python@v7
+        id: py-ft
+        with:
+          python-version: "3.14t"
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: ${{ env.PACKAGE_DIR }}
+          target: x64
+          args: --release --out dist -i ${{ steps.py.outputs.python-path }} ${{ steps.py-ft.outputs.python-path }}
+          # No sccache on Windows: it starts rustc with the full argument list, and the
+          # `-L dependency=...` paths exceed the command-line limit (os error 206); cargo
+          # itself falls back to an argument file, sccache doesn't.
+          sccache: "false"
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-windows-x64
+          path: ${{ env.PACKAGE_DIR }}/dist
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: ${{ env.PACKAGE_DIR }}
+          command: sdist
+          args: --out dist
+
+      - name: Upload sdist
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheels-sdist
+          path: ${{ env.PACKAGE_DIR }}/dist
+
+  # Install each built wheel (not the source tree) and run the test suite against it.
+  test-wheels:
+    needs: [linux, macos, windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        # `platform` must be a real axis: `include` entries whose keys are not matrix axes are
+        # merged into every combination (the last one wins), so all jobs would test one wheel.
+        platform: [linux-x86_64, linux-aarch64, macos-aarch64, windows-x64]
+        python: ["3.14", "3.14t", "3.15"]
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: linux-aarch64
+            os: ubuntu-24.04-arm
+          - platform: macos-aarch64
+            os: macos-latest
+          - platform: windows-x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: wheels-${{ matrix.platform }}
+          path: wheelhouse
+
+      - name: Install wheel and run tests
+        shell: bash
+        run: |
+          python -m venv .wheel-venv
+          if [ -x .wheel-venv/bin/python ]; then PY=.wheel-venv/bin/python; else PY=.wheel-venv/Scripts/python.exe; fi
+          "$PY" -m pip install --quiet pytest
+          # The wheelhouse has an abi3 and a free-threaded wheel: pip picks the one this
+          # interpreter can load
+          "$PY" -m pip install --quiet --no-index --no-deps --find-links wheelhouse configz
+          "$PY" -m pip install --quiet configz  # Its dependencies (the wheel is installed)
+          # Run from the tests dir so the installed wheel is imported, not the source tree.
+          cd "$PACKAGE_DIR/tests" && "../../../$PY" -m pytest -q -p no:cacheprovider
+
+  publish:
+    name: Publish to PyPI
+    if: github.event_name == 'release'
+    needs: [linux, macos, windows, sdist, test-wheels]
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write # Trusted Publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

@@ -1,0 +1,22 @@
+[package]
+name = "configz"
+description = "Config file loading with !ENV, !include, INHERIT and template resolution (YAML 1.2, JSON, TOML, INI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[features]
+default = ["minijinja"]
+minijinja = ["dep:minijinja"]
+
+[dependencies]
+granit-parser.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+rust-ini.workspace = true
+minijinja = { workspace = true, optional = true }
+thiserror.workspace = true
