@@ -428,7 +428,7 @@ def _resolve_inherit[T](
 @overload
 def load_yaml(
     text: YAMLInput,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_strings: bool = False,
@@ -444,7 +444,7 @@ def load_yaml(
 @overload
 def load_yaml[T](
     text: YAMLInput,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_strings: bool = False,
@@ -460,7 +460,7 @@ def load_yaml[T](
 @overload
 def load_yaml[T](
     text: YAMLInput,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_strings: bool = False,
@@ -475,7 +475,7 @@ def load_yaml[T](
 
 def load_yaml[T](
     text: YAMLInput,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_strings: bool = False,
@@ -590,7 +590,7 @@ def load_yaml[T](
 @overload
 def load_yaml_file(
     path: JoinablePathLike,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_inherit: bool = False,
@@ -608,7 +608,7 @@ def load_yaml_file(
 @overload
 def load_yaml_file[T](
     path: JoinablePathLike,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_inherit: bool = False,
@@ -626,7 +626,7 @@ def load_yaml_file[T](
 @overload
 def load_yaml_file[T](
     path: JoinablePathLike,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_inherit: bool = False,
@@ -643,7 +643,7 @@ def load_yaml_file[T](
 
 def load_yaml_file[T](
     path: JoinablePathLike,
-    mode: typedefs.LoaderStr | typedefs.LoaderType = "unsafe",
+    mode: typedefs.LoaderStr | typedefs.LoaderType = "safe",
     *,
     include_base_path: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     resolve_inherit: bool = False,
