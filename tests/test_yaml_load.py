@@ -170,3 +170,15 @@ def test_include_absolute_windows_path_ignores_base_dir(
     constructor.load(yaml.SafeLoader, yaml_include.Data(urlpath))
     (base_dir,) = seen
     assert (base_dir is not None) is base_dir_used  # Windows makes "/base" "D:/base"
+
+    assert seen == (["/base"] if base_dir_used else [None])
+
+
+def test_default_mode_runs_no_code() -> None:
+    """Python tags need an explicit mode="unsafe": the default must not execute anything."""
+    text = "x: !!python/object/apply:os.getpid []"
+    with pytest.raises(configz.YAMLError):
+        configz.load_yaml(text)
+    with pytest.raises(configz.ParsingError):
+        configz.load(text, "yaml")
+    assert configz.load_yaml(text, mode="unsafe") == {"x": os.getpid()}
