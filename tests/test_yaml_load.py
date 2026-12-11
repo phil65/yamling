@@ -168,4 +168,5 @@ def test_include_absolute_windows_path_ignores_base_dir(
     )
     constructor = yaml_loaders.get_include_constructor("/base")
     constructor.load(yaml.SafeLoader, yaml_include.Data(urlpath))
-    assert seen == (["/base"] if base_dir_used else [None])
+    (base_dir,) = seen
+    assert (base_dir is not None) is base_dir_used  # Windows makes "/base" "D:/base"
