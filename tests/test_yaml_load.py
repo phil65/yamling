@@ -123,3 +123,25 @@ def test_load_yaml_accepts_textio():
 
 if __name__ == "__main__":
     pytest.main([__file__])
+
+
+def test_include_base_path_is_the_include_directory(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import upath
+
+    (tmp_path / "part.yml").write_text("a: 1\n")
+    (tmp_path / "main.yml").write_text("x: !include part.yml\n")
+    monkeypatch.chdir(tmp_path.parent)  # not the directory of the files
+    for base in (str(tmp_path), tmp_path, upath.UPath(tmp_path)):
+        data = configz.load_yaml_file(tmp_path / "main.yml", include_base_path=base)
+        assert data == {"x": {"a": 1}}
+
+
+def test_include_base_path_upath_keeps_filesystem() -> None:
+    import fsspec
+    import upath
+
+    fsspec.filesystem("memory").pipe("/configz-include/part.yml", b"a: 2\n")
+    base = upath.UPath("memory:///configz-include")
+    assert configz.load_yaml("x: !include part.yml", include_base_path=base) == {"x": {"a": 2}}

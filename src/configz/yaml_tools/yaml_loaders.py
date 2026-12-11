@@ -154,8 +154,13 @@ def get_include_constructor(
     import yaml_include
 
     match fs:
+        case upath.UPath():  # keeps the path's filesystem instance (storage options)
+            filesystem = fs.fs
+            kwargs.setdefault("base_dir", fs.path)
         case str() | os.PathLike():
-            filesystem, _ = core.url_to_fs(str(fs))
+            # relative includes resolve against the given directory
+            filesystem, base_dir = core.url_to_fs(str(fs))
+            kwargs.setdefault("base_dir", base_dir)
         case None:
             filesystem = fsspec.filesystem("file")
         case fsspec.AbstractFileSystem():
