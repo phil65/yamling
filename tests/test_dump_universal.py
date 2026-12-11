@@ -220,3 +220,16 @@ def test_dump_file_writes_utf8_regardless_of_locale(tmp_path: Path) -> None:
         env=env,
     )
     assert target.read_text("utf-8") == other.read_text("utf-8") == "name: Über\n"
+
+
+@pytest.mark.parametrize("backend", ["pydantic", "msgspec", "stdlib"])
+def test_dump_json_naive_datetime_error_type(backend: str) -> None:
+    """Backends that refuse naive datetimes raise the documented JsonDumpError."""
+    import datetime as dt
+
+    from configz.json_tools import JsonDumpError, dump_json
+
+    if backend != "stdlib":
+        pytest.importorskip("pydantic_core" if backend == "pydantic" else backend)
+    with pytest.raises(JsonDumpError):
+        dump_json({"t": dt.datetime(2024, 1, 1)}, backend=backend)  # type: ignore[arg-type]
