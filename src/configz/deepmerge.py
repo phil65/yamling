@@ -10,12 +10,20 @@ def merge_dict(
 ) -> Mapping[Any, Any]:
     result = dict(target)
     for key, source_value in source.items():
-        target_value = result[key] if key in result else type(source_value)()
-        try:
-            value = merger.merge(source_value, target_value)
-        except TypeError:
-            # can't merge, so overwrite
-            value = source_value
+        if key not in result:
+            # Not `merge(value, type(value)())`: most types (dates, custom objects from YAML
+            # tags) can't be created without arguments. A container gets copied as before.
+            value = (
+                merger.merge(source_value, type(source_value)())
+                if type(source_value) in merger.mergers
+                else source_value
+            )
+        else:
+            try:
+                value = merger.merge(source_value, result[key])
+            except TypeError:
+                # can't merge, so overwrite
+                value = source_value
         result[key] = value
     return result
 

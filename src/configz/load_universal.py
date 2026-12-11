@@ -23,6 +23,7 @@ def _resolve_inherit(
     base_dir: JoinablePathLike | None,
     mode: typedefs.SupportedFormats,
     inherit_from: list[str] | str | None = None,
+    resolve_env_vars: bool = False,
 ) -> Any:
     """Resolve INHERIT directive in YAML data.
 
@@ -32,6 +33,7 @@ def _resolve_inherit(
         mode: YAML loader mode or YAML loader class
         inherit_from: Additional paths to inherit from. These form the base layer,
                       meaning explicit INHERIT directives in the file take precedence.
+        resolve_env_vars: Whether to resolve {env:VAR_NAME} patterns in the parent files
 
     Returns:
         Merged configuration data
@@ -69,7 +71,9 @@ def _resolve_inherit(
             base_dir / p_path if not upath.UPath(p_path).is_absolute() else upath.UPath(p_path)
         )
         logger.debug("Loading parent configuration file %r relative to %r", parent_cfg, base_dir)
-        parent_data = load_file(parent_cfg, mode=mode, resolve_inherit=True)
+        parent_data = load_file(
+            parent_cfg, mode=mode, resolve_inherit=True, resolve_env_vars=resolve_env_vars
+        )
         data = context.merge(data, parent_data)
 
     return data
@@ -87,9 +91,11 @@ def _resolve_env_vars(data: Any) -> Any:
     if isinstance(data, str):
 
         def replace_env(match: re.Match[str]) -> str:
-            var_name = match.group(1)
-            default_value = match.group(2) if match.lastindex == 2 else None  # noqa: PLR2004
-            return os.environ.get(var_name, default_value or match.group(0))
+            var_name, default_value = match.group(1), match.group(2)
+            if var_name in os.environ:
+                return os.environ[var_name]
+            # `{env:VAR:}` has an empty default; `{env:VAR}` stays as it is
+            return match.group(0) if default_value is None else default_value
 
         return ENV_VAR_PATTERN.sub(replace_env, data)
 
@@ -232,7 +238,13 @@ def load[T](
         else:
             base_dir = None
         if base_dir or inherit_from:
-            data = _resolve_inherit(data, base_dir, mode=mode, inherit_from=inherit_from)
+            data = _resolve_inherit(
+                data,
+                base_dir,
+                mode=mode,
+                inherit_from=inherit_from,
+                resolve_env_vars=resolve_env_vars,
+            )
 
     if verify_type is not None:
         try:
@@ -344,9 +356,21 @@ def load_file[T](
 
     try:
         text = path_obj.read_text(encoding="utf-8")
-        data = load(text, mode, verify_type=verify_type, resolve_env_vars=resolve_env_vars)
+        data = load(text, mode, resolve_env_vars=resolve_env_vars)
         if resolve_inherit or inherit_from:
-            data = _resolve_inherit(data, path_obj.parent, mode=mode, inherit_from=inherit_from)
+            data = _resolve_inherit(
+                data,
+                path_obj.parent,
+                mode=mode,
+                inherit_from=inherit_from,
+                resolve_env_vars=resolve_env_vars,
+            )
+        if verify_type is not None:  # after the inheritance: parents may add required keys
+            try:
+                data = verify.verify_type(data, verify_type)
+            except TypeError as e:
+                msg = f"Data loaded from {path} doesn't match expected type: {e}"
+                raise TypeError(msg) from e
     except (OSError, FileNotFoundError, PermissionError) as e:
         logger.exception("Failed to read file %r", path)
         msg = f"Failed to read file {path}: {e!s}"

@@ -203,3 +203,45 @@ def test_load_file_with_different_path_types(setup_temp_files: Path):
     # Test with Path object
     result2 = load_file(Path(setup_temp_files / "test.yaml"))
     assert result2 == EXPECTED_DATA
+
+
+def test_env_var_with_empty_default(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("CONFIGZ_UNSET", raising=False)
+    monkeypatch.setenv("CONFIGZ_SET", "yes")
+    text = 'a: "x{env:CONFIGZ_UNSET:}y"\nb: "{env:CONFIGZ_UNSET}"\nc: "{env:CONFIGZ_SET:no}"\n'
+    data = load(text, "yaml", resolve_env_vars=True)
+    assert data == {"a": "xy", "b": "{env:CONFIGZ_UNSET}", "c": "yes"}
+
+
+def test_load_file_inherit_resolves_env_vars_of_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("CONFIGZ_URL", "https://example.org")
+    (tmp_path / "base.yml").write_text('url: "{env:CONFIGZ_URL}"\nport: 80\n')
+    (tmp_path / "child.yml").write_text("INHERIT: base.yml\nname: child\n")
+    data = load_file(tmp_path / "child.yml", resolve_env_vars=True)
+    assert data == {"name": "child", "url": "https://example.org", "port": 80}
+
+
+def test_load_file_verifies_type_after_inheritance(tmp_path: Path):
+    from typing import TypedDict
+
+    class Config(TypedDict):
+        name: str
+        port: int
+
+    (tmp_path / "base.yml").write_text("port: 80\n")
+    (tmp_path / "child.yml").write_text("INHERIT: base.yml\nname: child\n")
+    assert load_file(tmp_path / "child.yml", verify_type=Config) == {"name": "child", "port": 80}
+    (tmp_path / "base.yml").write_text("port: not a number\n")
+    with pytest.raises(TypeError, match="port"):
+        load_file(tmp_path / "child.yml", verify_type=Config)
+
+
+def test_load_file_inherit_with_dates(tmp_path: Path):
+    import datetime as dt
+
+    (tmp_path / "base.yml").write_text("name: base\n")
+    (tmp_path / "child.yml").write_text("INHERIT: base.yml\nreleased: 2024-01-02\n")
+    data = load_file(tmp_path / "child.yml")
+    assert data == {"name": "base", "released": dt.date(2024, 1, 2)}
