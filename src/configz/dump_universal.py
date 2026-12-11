@@ -163,7 +163,7 @@ def dump_file(
         elif not file_path.parent.exists():
             msg = f"Directory does not exist: {file_path.parent}"
             raise exceptions.DumpingError(msg)  # noqa: TRY301
-        file_path.write_text(text)
+        file_path.write_text(text, encoding="utf-8")
 
     except (OSError, PermissionError) as e:
         logger.exception("Failed to write file %r", path)

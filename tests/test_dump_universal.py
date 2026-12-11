@@ -198,3 +198,25 @@ def test_dump_nested_lists():
     # For TOML, wrap the list in a dictionary
     result = dump({"array": nested_list}, "toml")
     assert result
+
+
+def test_dump_file_writes_utf8_regardless_of_locale(tmp_path: Path) -> None:
+    """Files are read as UTF-8, so they must be written as UTF-8 (not the locale encoding)."""
+    import subprocess
+    import sys
+
+    target = tmp_path / "out.yaml"
+    code = (
+        "import sys, configz; from configz.yaml_tools.yaml_dumpers import dump_yaml_file;"
+        "data = {'name': '\\u00dcber'};"
+        "configz.dump_file(data, sys.argv[1], allow_unicode=True);"
+        "dump_yaml_file(sys.argv[2], data, allow_unicode=True)"
+    )
+    other = tmp_path / "other.yaml"
+    env = {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}
+    subprocess.run(
+        [sys.executable, "-X", "utf8=0", "-c", code, str(target), str(other)],
+        check=True,
+        env=env,
+    )
+    assert target.read_text("utf-8") == other.read_text("utf-8") == "name: Über\n"
