@@ -202,6 +202,7 @@ def test_dump_nested_lists():
 
 def test_dump_file_writes_utf8_regardless_of_locale(tmp_path: Path) -> None:
     """Files are read as UTF-8, so they must be written as UTF-8 (not the locale encoding)."""
+    import os
     import subprocess
     import sys
 
@@ -213,7 +214,8 @@ def test_dump_file_writes_utf8_regardless_of_locale(tmp_path: Path) -> None:
         "dump_yaml_file(sys.argv[2], data, allow_unicode=True)"
     )
     other = tmp_path / "other.yaml"
-    env = {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}
+    # POSIX: an ASCII locale; Windows: the ANSI code page (cp1252 on CI) is the default
+    env = {**os.environ, "LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0"}
     subprocess.run(
         [sys.executable, "-X", "utf8=0", "-c", code, str(target), str(other)],
         check=True,

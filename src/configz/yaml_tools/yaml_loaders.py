@@ -1,7 +1,10 @@
 """YAML handling utilities with enhanced loading and dumping capabilities."""
 
+import dataclasses
+import functools
 import logging
 import os
+import re
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
 
 import upath
@@ -137,6 +140,33 @@ def get_jinja_constructor(
     return construct_jinja_str
 
 
+_WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _is_windows_absolute(urlpath: Any) -> bool:
+    """A drive path (``C:/dir/x.yml``, also with backslashes): urlsplit sees a scheme."""
+    return isinstance(urlpath, str) and _WINDOWS_ABSOLUTE.match(urlpath) is not None
+
+
+@functools.cache
+def _include_constructor_class() -> type[yaml_include.Constructor]:
+    import yaml_include
+
+    class IncludeConstructor(yaml_include.Constructor):
+        """yaml_include's constructor; absolute Windows paths ignore ``base_dir``.
+
+        yaml_include joins ``base_dir`` into the "path" of anything with a URL scheme,
+        and for a drive path that is the drive letter (``c:C:/base/x.yml``).
+        """
+
+        def load(self, loader_type: Any, data: Any) -> Any:
+            if self.base_dir is not None and _is_windows_absolute(data.urlpath):
+                return dataclasses.replace(self, base_dir=None).load(loader_type, data)
+            return super().load(loader_type, data)
+
+    return IncludeConstructor
+
+
 def get_include_constructor(
     fs: JoinablePathLike | fsspec.AbstractFileSystem | None = None,
     **kwargs: Any,
@@ -151,7 +181,6 @@ def get_include_constructor(
         Configured YAML include constructor
     """
     import fsspec
-    import yaml_include
 
     match fs:
         case upath.UPath():  # keeps the path's filesystem instance (storage options)
@@ -169,7 +198,7 @@ def get_include_constructor(
             msg = f"Unsupported filesystem type: {type(fs)}"
             raise TypeError(msg)
 
-    return yaml_include.Constructor(fs=filesystem, **kwargs)
+    return _include_constructor_class()(fs=filesystem, **kwargs)
 
 
 def get_safe_loader(base_loader_cls: typedefs.LoaderType) -> typedefs.LoaderType:

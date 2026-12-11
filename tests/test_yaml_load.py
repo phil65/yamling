@@ -152,3 +152,20 @@ def test_load_errors_do_not_log_the_document(caplog: pytest.LogCaptureFixture) -
         configz.load_yaml("api_key: hunter2\n  bad: [indent")
     assert caplog.records
     assert "hunter2" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("urlpath", "base_dir_used"),
+    [("C:\\data\\part.yml", False), ("d:/data/part.yml", False), ("sub/part.yml", True)],
+)
+def test_include_absolute_windows_path_ignores_base_dir(
+    monkeypatch: pytest.MonkeyPatch, urlpath: str, base_dir_used: bool
+) -> None:
+    """yaml_include would turn a drive path plus a base dir into ``c:C:/base/x.yml``."""
+    seen: list[object] = []
+    monkeypatch.setattr(
+        yaml_include.Constructor, "load", lambda self, loader_type, data: seen.append(self.base_dir)
+    )
+    constructor = yaml_loaders.get_include_constructor("/base")
+    constructor.load(yaml.SafeLoader, yaml_include.Data(urlpath))
+    assert seen == (["/base"] if base_dir_used else [None])
