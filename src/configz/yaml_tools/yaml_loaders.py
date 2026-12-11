@@ -472,13 +472,14 @@ def load_yaml[T](
                     variables=variables,
                 )
     except yaml.YAMLError as e:
-        logger.exception("Failed to load YAML: \n%s", text)
+        # not the document itself: configs hold secrets, and logs travel further
+        logger.exception("Failed to load YAML")
         from configz.yaml_tools.yaml_errors import YAMLError
 
         doc_path = getattr(text, "name", None) if hasattr(text, "name") else None
         raise YAMLError(e, doc_path=doc_path) from e
     except Exception:
-        logger.exception("Unexpected error while loading YAML:\n%s", text)
+        logger.exception("Unexpected error while loading YAML")
         raise
     else:
         if verify_type is not None:

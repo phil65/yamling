@@ -145,3 +145,10 @@ def test_include_base_path_upath_keeps_filesystem() -> None:
     fsspec.filesystem("memory").pipe("/configz-include/part.yml", b"a: 2\n")
     base = upath.UPath("memory:///configz-include")
     assert configz.load_yaml("x: !include part.yml", include_base_path=base) == {"x": {"a": 2}}
+
+
+def test_load_errors_do_not_log_the_document(caplog: pytest.LogCaptureFixture) -> None:
+    with pytest.raises(configz.YAMLError):
+        configz.load_yaml("api_key: hunter2\n  bad: [indent")
+    assert caplog.records
+    assert "hunter2" not in caplog.text
