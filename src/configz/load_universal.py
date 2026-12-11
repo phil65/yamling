@@ -355,7 +355,7 @@ def load_file[T](
         raise ValueError(msg)
 
     try:
-        text = path_obj.read_text(encoding="utf-8")
+        text = path_obj.read_text(encoding="utf-8-sig")  # tolerate a BOM (Windows editors)
         data = load(text, mode, resolve_env_vars=resolve_env_vars)
         if resolve_inherit or inherit_from:
             data = _resolve_inherit(

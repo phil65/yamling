@@ -245,3 +245,13 @@ def test_load_file_inherit_with_dates(tmp_path: Path):
     (tmp_path / "child.yml").write_text("INHERIT: base.yml\nreleased: 2024-01-02\n")
     data = load_file(tmp_path / "child.yml")
     assert data == {"name": "base", "released": dt.date(2024, 1, 2)}
+
+
+@pytest.mark.parametrize(
+    ("ext", "body"),
+    [("json", '{"a": 1}'), ("toml", "a = 1"), ("yaml", "a: 1"), ("ini", "[a]\nb = 1")],
+)
+def test_load_file_with_byte_order_mark(tmp_path: Path, ext: str, body: str):
+    path = tmp_path / f"config.{ext}"
+    path.write_text(body, encoding="utf-8-sig")
+    assert load_file(path) == load(body, ext)  # type: ignore[arg-type]
