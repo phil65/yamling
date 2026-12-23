@@ -250,13 +250,16 @@ def test_register_decorator_requires_tag_for_function(yaml_parser: YAMLParser):
             return data.upper()
 
 
-def test_yamlparser_does_not_mutate_global_loader():
+def test_yamlparser_does_not_mutate_global_loader(tmp_path: pathlib.Path):
     """Tags registered on one YAMLParser must not leak to other parsers or load_yaml."""
     import configz
 
     parser1 = YAMLParser()
     parser1.register_handler("isolated_tag", lambda data: f"handled:{data}")
     assert parser1.load_yaml("v: !isolated_tag ok", mode="safe") == {"v": "handled:ok"}
+    path = tmp_path / "tagged.yml"
+    path.write_text("v: !isolated_tag ok")
+    assert parser1.load_yaml_file(path, mode="safe") == {"v": "handled:ok"}
 
     parser2 = YAMLParser()
     with pytest.raises(YAMLError):
