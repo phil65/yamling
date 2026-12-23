@@ -73,7 +73,7 @@ def test_get_include_constructor():
 
     with pytest.raises(TypeError):
         yaml_loaders.get_include_constructor(
-            fs=123  # Invalid type  # pyright: ignore[reportArgumentType]  # type: ignore
+            fs=123  # Invalid type  # type: ignore
         )
 
 

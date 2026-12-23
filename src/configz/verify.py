@@ -18,7 +18,7 @@ def verify_type[T](data: Any, type_hint: type[T]) -> T:
     Raises:
         TypeError: If validation fails
     """
-    if isinstance(type_hint, type) and not hasattr(type_hint, "__annotations__"):  # pyright: ignores
+    if isinstance(type_hint, type) and not hasattr(type_hint, "__annotations__"):
         if isinstance(data, type_hint):
             return data
         msg = f"Expected {type_hint.__name__}, got {type(data).__name__}"
