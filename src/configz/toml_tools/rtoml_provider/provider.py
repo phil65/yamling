@@ -33,6 +33,16 @@ def _extract_rtoml_error_info(exc: Exception) -> tuple[str, int | None, int | No
     return msg, line, column
 
 
+def _contains_none(data: Any) -> bool:
+    match data:
+        case dict():
+            return any(_contains_none(value) for value in data.values())
+        case list() | tuple():
+            return any(_contains_none(item) for item in data)
+        case _:
+            return data is None
+
+
 class RtomlProvider(TomlProviderBase):
     """RTOML implementation of the TOML provider interface."""
 
@@ -79,6 +89,9 @@ class RtomlProvider(TomlProviderBase):
         """Dump data to TOML string using rtoml."""
         import rtoml
 
+        if _contains_none(data):  # rtoml would write the string "null", the others raise
+            msg = "Cannot serialize to TOML: None has no TOML representation"
+            raise TomlDumpError(msg)
         try:
             return rtoml.dumps(data, pretty=pretty)
         except Exception as exc:
