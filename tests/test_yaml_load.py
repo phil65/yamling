@@ -1,6 +1,6 @@
 import io
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
@@ -32,6 +32,26 @@ def test_env_tag():
     assert configz.load_yaml("!ENV TEST_VAR") == 42  # noqa: PLR2004
     assert configz.load_yaml("!ENV [NONEXISTENT]") is None
     assert configz.load_yaml("!ENV [NONEXISTENT, 'default']") == "default"
+
+
+@pytest.mark.parametrize(
+    ("text", "unset", "expected"),
+    [
+        ("${CONFIGZ_HOST}", None, "prod"),
+        ("${CONFIGZ_HOST:localhost}", "localhost", "prod"),
+        ("${CONFIGZ_HOST:http://localhost:80}", "http://localhost:80", "prod"),
+        ("${CONFIGZ_HOST:8080}", 8080, "prod"),
+        ("${CONFIGZ_HOST:}", None, "prod"),
+        ("CONFIGZ_HOST", None, "prod"),
+    ],
+)
+def test_env_tag_with_braces(
+    monkeypatch: pytest.MonkeyPatch, text: str, unset: Any, expected: str
+) -> None:
+    monkeypatch.delenv("CONFIGZ_HOST", raising=False)
+    assert configz.load_yaml(f"host: !ENV {text}  # comment") == {"host": unset}
+    monkeypatch.setenv("CONFIGZ_HOST", "prod")
+    assert configz.load_yaml(f"host: !ENV {text}  # comment") == {"host": expected}
 
 
 @pytest.fixture

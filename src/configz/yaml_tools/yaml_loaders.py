@@ -44,8 +44,16 @@ class SupportsRead(Protocol[_T_co]):
 YAMLInput = str | bytes | SupportsRead[str] | SupportsRead[bytes]
 
 
+def _construct_plain(loader: yaml.Loader, value: str) -> Any:
+    """Construct the value which an unquoted scalar with the given text has."""
+    tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
+    return loader.construct_object(yaml.nodes.ScalarNode(tag, value))
+
+
 def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
     """Construct a YAML tag that references environment variables.
+
+    Supported forms: `NAME`, `${NAME}`, `${NAME:default}` and `[NAME, OTHER_NAME, default]`.
 
     Args:
         loader: YAML loader instance
@@ -61,7 +69,12 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
 
     match node:
         case yaml.nodes.ScalarNode():
-            env_vars = [loader.construct_scalar(node)]
+            var_name = loader.construct_scalar(node)
+            if var_name.startswith("${") and var_name.endswith("}"):
+                var_name, separator, fallback = var_name[2:-1].partition(":")
+                if separator:
+                    default = _construct_plain(loader, fallback)
+            env_vars = [var_name]
 
         case yaml.nodes.SequenceNode():
             child_nodes = node.value
@@ -80,9 +93,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
 
     for var in env_vars:
         if var in os.environ:
-            value = os.environ[var]
-            tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
-            return loader.construct_object(yaml.nodes.ScalarNode(tag, value))
+            return _construct_plain(loader, os.environ[var])
 
     return default
 
