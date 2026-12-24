@@ -355,7 +355,8 @@ def _resolve_inherit[T](
             enable_env=enable_env,
             variables=variables,
         )
-        data = context.merge(data, parent_data)
+        if parent_data is not None:  # an empty file
+            data = context.merge(data, parent_data)
 
     return data
 
@@ -658,7 +659,7 @@ def load_yaml_file[T](
 
         if resolve_inherit or inherit_from:
             data = _resolve_inherit(
-                data,
+                {} if data is None and inherit_from else data,  # an empty file
                 path_obj.parent,  # Pass the parent directory directly
                 mode=mode,
                 include_base_path=include_base_path,

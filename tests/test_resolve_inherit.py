@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 import fsspec
 import pytest
 
+import configz
 from configz.yaml_tools import yaml_loaders
 
 
@@ -417,3 +418,28 @@ def test_load_yaml_multiple_inherit_nonexistent(tmp_path: Path):
 
     with pytest.raises(FileNotFoundError):
         yaml_loaders.load_yaml_file(test_file, resolve_inherit=True)
+
+
+@pytest.mark.parametrize("load", [configz.load_file, configz.load_yaml_file])
+@pytest.mark.parametrize("content", ["", "# only a comment\n"])
+def test_inherit_with_empty_files(tmp_path: Path, load: Any, content: str):
+    """An empty file adds nothing, but it does not drop the other layers either."""
+    (tmp_path / "empty.yaml").write_text(content)
+    (tmp_path / "base.yaml").write_text("a: 1")
+    (tmp_path / "child.yaml").write_text("INHERIT: [base.yaml, empty.yaml]\nb: 2")
+    assert load(tmp_path / "empty.yaml", inherit_from="base.yaml") == {"a": 1}
+    assert load(tmp_path / "empty.yaml") is None
+    assert load(tmp_path / "child.yaml", inherit_from="empty.yaml") == {"a": 1, "b": 2}
+
+
+def test_load_inherit_from_without_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "base.yaml").write_text("a: 1")
+    monkeypatch.chdir(tmp_path)
+    for path in (str(tmp_path / "base.yaml"), "base.yaml", ["base.yaml"]):
+        assert configz.load("b: 2", "yaml", inherit_from=path) == {"a": 1, "b": 2}
+        data = configz.load("b: 2", "yaml", inherit_from=path, resolve_inherit=True)
+        assert data == {"a": 1, "b": 2}
+    assert configz.load("", "yaml", inherit_from="base.yaml") == {"a": 1}
+    # a string has no directory for its own INHERIT key
+    data = configz.load("INHERIT: other.yaml", "yaml", inherit_from="base.yaml")
+    assert data == {"INHERIT": "other.yaml", "a": 1}
