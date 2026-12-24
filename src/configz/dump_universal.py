@@ -95,6 +95,7 @@ def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
             try:
                 assert isinstance(data, dict)
                 validate_ini_structure(data)
+                kwargs.setdefault("interpolation", None)  # as in `load`
                 parser = configparser.ConfigParser(**kwargs)
                 for section, values in data.items():
                     parser[str(section)] = {str(k): str(v) for k, v in values.items()}

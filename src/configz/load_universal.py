@@ -211,9 +211,13 @@ def load[T](
 
         case "ini":
             try:
+                # A "%" is usually meant literally: no interpolation unless the caller asks for it
+                kwargs.setdefault("interpolation", None)
                 parser = configparser.ConfigParser(**kwargs)
                 parser.read_string(text)
                 data = {section: dict(parser.items(section)) for section in parser.sections()}
+                if defaults := parser.defaults():  # `items` also applies them to each section
+                    data = {parser.default_section: dict(defaults)} | data
             except (
                 configparser.Error,
                 configparser.ParsingError,
