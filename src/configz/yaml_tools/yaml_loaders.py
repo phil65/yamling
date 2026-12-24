@@ -505,6 +505,8 @@ def load_yaml[T](
         logger.exception("Failed to load YAML")
         from configz.yaml_tools.yaml_errors import YAMLError
 
+        if isinstance(e, YAMLError):  # from an inherited file
+            raise
         doc_path = getattr(text, "name", None) if hasattr(text, "name") else None
         raise YAMLError(e, doc_path=doc_path) from e
     except Exception:
@@ -673,7 +675,11 @@ def load_yaml_file[T](
         logger.exception("Failed to load YAML file %r", path)
         from configz.yaml_tools.yaml_errors import YAMLError
 
-        raise YAMLError(e, doc_path=path_obj) from e
+        if not isinstance(e, YAMLError):
+            raise YAMLError(e, doc_path=path_obj) from e
+        if e.doc_path is None:  # from `load_yaml`, not from an inherited file
+            e.doc_path = path_obj
+        raise
     except OSError:
         logger.exception("Failed to load YAML file %r", path)
         raise
