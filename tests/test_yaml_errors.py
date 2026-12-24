@@ -1,5 +1,6 @@
 """Tests for the location of YAML errors."""
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -35,4 +36,6 @@ def test_errors_keep_their_location(tmp_path: Path):
             assert error.original_error.problem_mark is not None
             assert error.original_error.problem_mark.line == 2  # noqa: PLR2004
             assert str(error.doc_path) == str(bad)
-            assert "bad.yaml:3:1" in error.format()
+            # Long paths are wrapped, in the middle of a word if need be.
+            text = re.sub(r"\x1b\[\d+m|\n", "", error.format())
+            assert "bad.yaml:3:1" in text
