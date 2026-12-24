@@ -5,14 +5,17 @@ with automatic selection of the best available backend and type validation.
 """
 
 import importlib.util
-from typing import Any, Literal, TYPE_CHECKING
+import os
+from pathlib import Path
+from typing import IO, Any, Literal, TYPE_CHECKING
+
+from upath import UPath
 
 from configz.json_tools.base import JsonDumpError, JsonLoadError
 from configz.parse_errors import ParseErrorInfo
 
 if TYPE_CHECKING:
     from configz.json_tools.base import JsonProviderBase
-    from io import TextIOWrapper
 
 # Determine the best available provider
 _provider: type[JsonProviderBase]
@@ -87,14 +90,14 @@ def get_json_provider(backend: BackendType = "auto") -> type[JsonProviderBase]:
 
 
 def load_json[T = Any](
-    data: str | bytes | TextIOWrapper,
+    data: str | bytes | IO[str] | IO[bytes] | Path | UPath,
     return_type: type[T] | None = None,
     backend: BackendType = "auto",
 ) -> T:
     """Load JSON data with optional type validation.
 
     Args:
-        data: The JSON data to parse (string, bytes, or file-like object)
+        data: The JSON data to parse (string, bytes, file-like object, or Path)
         return_type: Optional type to validate the data against
         backend: JSON backend to use for parsing
 
@@ -106,7 +109,18 @@ def load_json[T = Any](
         TypeError: If validation against return_type fails
     """
     provider = get_json_provider(backend)
-    parsed_data = provider.load_json(data)
+    if isinstance(data, Path | UPath):
+        content: str | bytes = data.read_text(encoding="utf-8-sig")  # tolerate a BOM
+    elif isinstance(data, str | bytes) or not hasattr(data, "read"):
+        content = data  # type: ignore[assignment]
+    else:
+        content = data.read()
+    try:
+        parsed_data = provider.load_json(content)
+    except JsonLoadError as exc:
+        if isinstance(data, Path | UPath):
+            exc.info.source_path = str(data)
+        raise
 
     if return_type is not None:
         from configz.validate import validate_json_data
@@ -123,7 +137,7 @@ def dump_json(
     sort_keys: bool = False,
     backend: BackendType = "auto",
 ) -> str:
-    """Serialize data to a JSON string.
+    """Serialize data to a JSON string. See `dump_file` for writing to a file.
 
     Args:
         data: The data to serialize
@@ -138,7 +152,11 @@ def dump_json(
 
     Raises:
         JsonDumpError: If serialization fails
+        TypeError: If a path is given as second argument
     """
+    if isinstance(indent, str | os.PathLike):  # would silently count as True
+        msg = "dump_json returns a string, use dump_file to write to a file"
+        raise TypeError(msg)
     provider = get_json_provider(backend)
     return provider.dump_json(
         data,
