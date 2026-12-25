@@ -6,7 +6,7 @@ from typing import Any
 
 from upath import UPath
 
-from configz.toml_tools.base import TomlLoadError, TomlProviderBase
+from configz.toml_tools.base import TomlDumpError, TomlLoadError, TomlProviderBase
 
 
 class TomlRsProvider(TomlProviderBase):
@@ -51,4 +51,8 @@ class TomlRsProvider(TomlProviderBase):
         """Dump data to TOML string using toml_rs."""
         import toml_rs
 
-        return toml_rs.dumps(data, pretty=pretty)
+        try:
+            return toml_rs.dumps(data, pretty=pretty)
+        except Exception as exc:
+            error_msg = f"Cannot serialize to TOML: {exc}"
+            raise TomlDumpError(error_msg) from exc

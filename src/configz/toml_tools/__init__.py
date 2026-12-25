@@ -5,15 +5,16 @@ with automatic selection of the best available backend and type validation.
 """
 
 import importlib.util
-from typing import Any, Literal, TYPE_CHECKING
+from pathlib import Path
+from typing import IO, Any, Literal, TYPE_CHECKING
+
+from upath import UPath
 
 from configz.toml_tools.base import TomlDumpError, TomlLoadError
 from configz.parse_errors import ParseErrorInfo
 
 if TYPE_CHECKING:
     from configz.toml_tools.base import TomlProviderBase
-    from io import TextIOWrapper
-    from pathlib import Path
 
 # Determine the best available provider
 _provider: type[TomlProviderBase]
@@ -88,7 +89,7 @@ def get_toml_provider(backend: BackendType = "auto") -> type[TomlProviderBase]:
 
 
 def load_toml[T = dict[str, Any]](
-    data: str | bytes | TextIOWrapper | Path,
+    data: str | bytes | IO[str] | IO[bytes] | Path | UPath,
     return_type: type[T] | None = None,
     backend: BackendType = "auto",
 ) -> T:
@@ -104,9 +105,14 @@ def load_toml[T = dict[str, Any]](
 
     Raises:
         TomlLoadError: If parsing fails
-        TypeError: If validation against return_type fails
+        TypeError: If validation against return_type fails, or data has an unsupported type
     """
     provider = get_toml_provider(backend)
+    if not isinstance(data, str | bytes | Path | UPath):
+        if not hasattr(data, "read"):
+            msg = f"Expected a string, bytes, a path or a file object, got {type(data).__name__}"
+            raise TypeError(msg)
+        data = data.read()
     parsed_data = provider.load_toml(data)
 
     if return_type is not None:

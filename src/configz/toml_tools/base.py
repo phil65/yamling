@@ -10,13 +10,15 @@ if TYPE_CHECKING:
     from io import TextIOWrapper
     from pathlib import Path
 
+    from upath import UPath
+
 
 class TomlProviderBase(abc.ABC):
     """Base class for all TOML providers."""
 
     @staticmethod
     @abc.abstractmethod
-    def load_toml(data: str | bytes | TextIOWrapper | Path) -> Any:
+    def load_toml(data: str | bytes | TextIOWrapper | Path | UPath) -> Any:
         """Load TOML data into Python objects."""
 
     @staticmethod

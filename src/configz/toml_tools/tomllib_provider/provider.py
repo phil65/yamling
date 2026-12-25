@@ -82,8 +82,16 @@ class TomlLibProvider(TomlProviderBase):
 
     @staticmethod
     def dump_toml(data: Any, *, pretty: bool = False) -> str:
-        """Dump data to TOML string using tomllib."""
-        # tomllib is read-only, so we need to fallback to another library
-        # or raise an error
-        msg = "tomllib does not support writing TOML files (read-only library)"
-        raise TomlDumpError(msg)
+        """Dump data to TOML string using tomli_w, tomllib can only read."""
+        try:
+            import tomli_w
+        except ImportError as exc:
+            msg = "Writing TOML needs tomli_w (extra: configz[toml]), or another TOML backend"
+            raise TomlDumpError(msg) from exc
+
+        try:
+            # tomli_w doesn't have a pretty option, it always formats nicely
+            return tomli_w.dumps(data)
+        except Exception as exc:
+            error_msg = f"Cannot serialize to TOML: {exc}"
+            raise TomlDumpError(error_msg) from exc
