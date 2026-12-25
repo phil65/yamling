@@ -36,8 +36,10 @@ def _reject_non_finite_floats(data: Any) -> None:
 
     def contents(obj: Any) -> Any:
         if dataclasses.is_dataclass(obj):
-            names = [f.name for f in dataclasses.fields(obj) if not f.name.startswith("_")]
-            return {name: getattr(obj, name) for name in names}
+            # Like orjson: the instance's attributes, which can be more or fewer than the fields
+            values = {f.name: getattr(obj, f.name, None) for f in dataclasses.fields(obj)}
+            values = getattr(obj, "__dict__", values)
+            return {name: value for name, value in values.items() if not name.startswith("_")}
         if isinstance(obj, Enum):
             return obj.value
         # numpy arrays and scalars

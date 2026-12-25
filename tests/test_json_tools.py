@@ -1,6 +1,6 @@
 """Tests for the JSON backends."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import datetime as dt
 from enum import StrEnum
 import io
@@ -143,6 +143,26 @@ def test_orjson_rejects_non_finite_floats_and_naive_datetimes_in_dataclasses() -
     for bad in (Point(float("nan")), Point(1.5, dt.datetime(2024, 1, 2))):
         with pytest.raises(JsonDumpError):
             dump_json([bad], backend="orjson")
+
+
+def test_orjson_dataclass_attributes_other_than_its_fields() -> None:
+    @dataclass
+    class Record:
+        label: str | None = None
+        computed: float = field(init=False)
+        _hidden: float = float("nan")
+
+    @dataclass(slots=True)
+    class Slotted:
+        x: float | None
+
+    record = Record()
+    assert json.loads(dump_json(record, backend="orjson")) == {"label": None}
+    record.extra = float("nan")  # type: ignore[attr-defined]
+    for bad in (record, [None, Slotted(float("inf"))]):
+        with pytest.raises(JsonDumpError):
+            dump_json(bad, backend="orjson")
+    assert json.loads(dump_json(Slotted(None), backend="orjson")) == {"x": None}
 
 
 BIG = 12345678901234567890123
