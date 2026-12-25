@@ -1,8 +1,11 @@
+import fnmatch
 import io
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
+import fsspec  # type: ignore[import-untyped]
 import pytest
+from upathtools import core
 import yaml
 import yaml_include
 
@@ -192,70 +195,46 @@ def test_include_absolute_windows_path_ignores_base_dir(
     assert (base_dir is not None) is base_dir_used  # Windows makes "/base" "D:/base"
 
 
-def test_include_http_base_path_preserves_url_scheme(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Relative !include against an HTTP(S) base must join as a URL, not via pathlib."""
-    import http.server
-    import threading
+class FakeHTTP(fsspec.AbstractFileSystem):  # type: ignore[misc]
+    """A filesystem which has the whole URL as path, like those for HTTP."""
 
-    from upathtools import core
-    from upathtools.filesystems.httpx_fs import HTTPFileSystem
-
-    files = {
-        "/sub/leaf.yaml": b"leaf: 1\n",
-        "/dir/sub/leaf.yaml": b"leaf: 2\n",
-        "/dir/sibling.yaml": b"leaf: 3\n",
-        "/dir/leaf.yaml?v=1": b"leaf: 4\n",
+    files: ClassVar = {
+        "http://host:80/sub/leaf.yaml": "leaf: 1",
+        "http://host:80/dir/sub/leaf.yaml": "leaf: 2",
+        "http://host:80/dir/sibling.yaml": "leaf: 3",
+        "http://host:80/dir/leaf.yaml?v=1": "leaf: 4",
+        "http://host:80/lists/a.yaml": "[a]",
+        "http://host:80/lists/b.yaml": "[b]",
     }
 
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
-            body = files.get(self.path)
-            if body is None:
-                self.send_response(404)
-                self.end_headers()
-                return
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+    @classmethod
+    def _strip_protocol(cls, path: str) -> str:
+        return path
 
-        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
-            pass
+    def glob(self, path: str, **kwargs: object) -> list[str]:
+        return [name for name in self.files if fnmatch.fnmatchcase(name, path)]
 
-    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    http_fs = HTTPFileSystem()
-    monkeypatch.setattr(core, "url_to_fs", lambda url, **kw: (http_fs, url))
+    def _open(self, path: str, mode: str = "rb", **kwargs: object) -> io.BytesIO:
+        return io.BytesIO(self.files[path].encode())
 
-    try:
-        base = f"http://127.0.0.1:{port}"
-        assert configz.load_yaml(
-            "a: !include sub/leaf.yaml",
-            mode="safe",
-            include_base_path=f"{base}/",
-        ) == {"a": {"leaf": 1}}
-        assert configz.load_yaml(
-            "a: !include sub/leaf.yaml",
-            mode="safe",
-            include_base_path=f"{base}/dir",
-        ) == {"a": {"leaf": 2}}
-        assert configz.load_yaml(
-            "a: !include ../sibling.yaml",
-            mode="safe",
-            include_base_path=f"{base}/dir/sub/",
-        ) == {"a": {"leaf": 3}}
-        assert configz.load_yaml(
-            "a: !include leaf.yaml?v=1",
-            mode="safe",
-            include_base_path=f"{base}/dir/",
-        ) == {"a": {"leaf": 4}}
-    finally:
-        server.shutdown()
-        server.server_close()
+
+@pytest.mark.parametrize(
+    ("base", "urlpath", "leaf"),
+    [
+        ("http://host:80/", "sub/leaf.yaml", 1),
+        ("http://host:80", "sub/leaf.yaml", 1),
+        ("http://host:80/dir", "sub/leaf.yaml", 2),
+        ("http://host:80/dir/sub/", "../sibling.yaml", 3),
+        ("http://host:80/dir/", "leaf.yaml?v=1", 4),
+    ],
+)
+def test_include_url_base_keeps_the_scheme(
+    monkeypatch: pytest.MonkeyPatch, base: str, urlpath: str, leaf: int
+) -> None:
+    """Relative !include against an HTTP(S) base must join as a URL, not via pathlib."""
+    monkeypatch.setattr(core, "url_to_fs", lambda url, **kw: (FakeHTTP(), url))
+    text = f"a: !include {urlpath}"
+    assert configz.load_yaml(text, mode="safe", include_base_path=base) == {"a": {"leaf": leaf}}
 
 
 def test_include_url_base_with_absolute_url_include(
@@ -273,3 +252,13 @@ def test_include_url_base_with_absolute_url_include(
     )
     constructor.load(yaml.SafeLoader, yaml_include.Data("https://other.example/x.yaml"))
     assert seen == [(None, "https://other.example/x.yaml")]
+
+
+@pytest.mark.parametrize(("flatten", "expected"), [(False, [["a"], ["b"]]), (True, ["a", "b"])])
+def test_include_wildcard_with_url_base_uses_the_given_filesystem(
+    flatten: bool, expected: object
+) -> None:
+    """The filesystem has options (like headers), which a new one would not have."""
+    constructor = yaml_loaders.get_include_constructor(fs=FakeHTTP(), base_dir="http://host:80")
+    data = yaml_include.Data("lists/*.yaml", flatten=flatten)
+    assert constructor.load(yaml.SafeLoader, data) == expected

@@ -207,9 +207,12 @@ def _include_constructor_class() -> type[yaml_include.Constructor]:
                         return dataclasses.replace(self, base_dir=None).load(loader_type, data)
                     joined = _join_url_base(base_str, data.urlpath)
                     if WILDCARDS_PATTERN.match(urlsplit(joined).path):
-                        return dataclasses.replace(self, base_dir=None).load(
-                            loader_type, dataclasses.replace(data, urlpath=joined)
-                        )
+                        items: list[Any] = []
+                        for path in self.fs.glob(joined):  # not a new filesystem without options
+                            with self.fs.open(path) as of_:
+                                item = load_open_file(of_, loader_type, path, self.custom_loader)
+                            items.extend(item) if data.flatten else items.append(item)
+                        return items
                     with self.fs.open(joined, *data.sequence_params, **data.mapping_params) as of_:
                         return load_open_file(of_, loader_type, joined, self.custom_loader)
             return super().load(loader_type, data)
