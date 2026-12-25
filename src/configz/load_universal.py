@@ -16,6 +16,69 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ENV_VAR_PATTERN = re.compile(r"\{env:([^:}]+)(?::([^}]*))?\}")
+_JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/')
+_JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|(,)(?=\s*[}\]])')
+
+
+def _strip_jsonc(text: str) -> str:
+    """Strip ``//`` and ``/* ... */`` comments and trailing commas outside JSON strings."""
+
+    def _replace_comment(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if token.startswith('"'):
+            return token
+        return "".join(ch if ch in "\r\n" else " " for ch in token)
+
+    no_comments = _JSONC_TOKEN_RE.sub(_replace_comment, text)
+    return _JSONC_TRAILING_COMMA_RE.sub(
+        lambda m: " " if m.group(1) else m.group(0),
+        no_comments,
+    )
+
+
+def _parse_ini(
+    text: str,
+    *,
+    preserve_case: bool = False,
+    **kwargs: Any,
+) -> dict[str, Any]:
+    """Parse INI or section-less key=value text into a dictionary."""
+    # A "%" is usually meant literally: no interpolation unless the caller asks for it
+    kwargs.setdefault("interpolation", None)
+
+    def _make_parser() -> configparser.ConfigParser:
+        parser = configparser.ConfigParser(**kwargs)
+        if preserve_case:
+            parser.optionxform = str  # ty: ignore[invalid-assignment]
+        return parser
+
+    parser = _make_parser()
+    try:
+        parser.read_string(text)
+    except configparser.MissingSectionHeaderError:
+        sentinel = "__configz_root__"
+        while f"[{sentinel}]" in text:
+            sentinel += "_"
+        parser = _make_parser()
+        parser.read_string(f"[{sentinel}]\n{text}")
+        defaults = parser.defaults()
+        other_sections = [s for s in parser.sections() if s != sentinel]
+        if not other_sections and not defaults:
+            return dict(parser.items(sentinel))
+        data: dict[str, Any] = {}
+        if defaults:
+            data[parser.default_section] = dict(defaults)
+        data.update({
+            k: v for k, v in parser.items(sentinel) if k not in defaults or defaults[k] != v
+        })
+        for section in other_sections:
+            data[section] = dict(parser.items(section))
+        return data
+
+    data = {section: dict(parser.items(section)) for section in parser.sections()}
+    if defaults := parser.defaults():  # `items` also applies them to each section
+        data = {parser.default_section: dict(defaults)} | data
+    return data
 
 
 def _resolve_inherit(
@@ -219,13 +282,7 @@ def load[T](
 
         case "ini":
             try:
-                # A "%" is usually meant literally: no interpolation unless the caller asks for it
-                kwargs.setdefault("interpolation", None)
-                parser = configparser.ConfigParser(**kwargs)
-                parser.read_string(text)
-                data = {section: dict(parser.items(section)) for section in parser.sections()}
-                if defaults := parser.defaults():  # `items` also applies them to each section
-                    data = {parser.default_section: dict(defaults)} | data
+                data = _parse_ini(text, **kwargs)
             except (
                 configparser.Error,
                 configparser.ParsingError,
@@ -353,8 +410,8 @@ def load_file[T](
     path_obj = upath.UPath(p, **storage_options or {})
 
     # Determine format from extension if auto mode
+    ext = path_obj.suffix.lower()
     if mode == "auto":
-        ext = path_obj.suffix.lower()
         detected_mode = consts.FORMAT_MAPPING.get(ext)
         if detected_mode is None:
             msg = f"Could not determine format from file extension: {path}"
@@ -368,7 +425,15 @@ def load_file[T](
 
     try:
         text = path_obj.read_text(encoding="utf-8-sig")  # tolerate a BOM (Windows editors)
-        data = load(text, mode, resolve_env_vars=resolve_env_vars)
+        load_kwargs: dict[str, Any] = {}
+        if mode == "json" and ext == ".jsonc":
+            text = _strip_jsonc(text)
+        elif mode == "ini":
+            if ext == ".env":
+                load_kwargs = {"preserve_case": True, "delimiters": ("=",)}
+            elif ext == ".properties":
+                load_kwargs = {"preserve_case": True, "comment_prefixes": ("#", ";", "!")}
+        data = load(text, mode, resolve_env_vars=resolve_env_vars, **load_kwargs)
         if resolve_inherit or inherit_from:
             data = _resolve_inherit(
                 data,

@@ -255,3 +255,67 @@ def test_load_file_with_byte_order_mark(tmp_path: Path, ext: str, body: str):
     path = tmp_path / f"config.{ext}"
     path.write_text(body, encoding="utf-8-sig")
     assert load_file(path) == load(body, ext)  # type: ignore[arg-type]
+
+
+def test_load_file_jsonc_with_comments_and_trailing_commas(tmp_path: Path) -> None:
+    content = """
+    // leading comment
+    {
+        "a": 1, // inline comment
+        /* multi-line
+           block comment */
+        "b": 2,
+        "url": "https://example.com//path/*not-a-comment*/",
+        "escaped": "quote \\" // still string",
+        "items": [1, 2, ],
+    }
+    """
+    path = tmp_path / "settings.jsonc"
+    path.write_text(content, encoding="utf-8")
+    assert load_file(path) == {
+        "a": 1,
+        "b": 2,
+        "url": "https://example.com//path/*not-a-comment*/",
+        "escaped": 'quote " // still string',
+        "items": [1, 2],
+    }
+
+    bad = tmp_path / "bad.jsonc"
+    bad.write_text('{"a": /* unterminated', encoding="utf-8")
+    with pytest.raises(ParsingError):
+        load_file(bad)
+
+    strict_json = tmp_path / "strict.json"
+    strict_json.write_text('{"a": 1, // comment\n"b": 2}', encoding="utf-8")
+    with pytest.raises(ParsingError):
+        load_file(strict_json)
+
+
+def test_load_file_sectionless_env_properties_conf(tmp_path: Path) -> None:
+    env_file = tmp_path / "app.env"
+    env_file.write_text("# comment\nA=1\nB=2\nURL=https://example.com:8080/x\n", encoding="utf-8")
+    assert load_file(env_file) == {"A": "1", "B": "2", "URL": "https://example.com:8080/x"}
+
+    sectioned_env = tmp_path / "sectioned.env"
+    sectioned_env.write_text("[section1]\nkey1 = value1\n", encoding="utf-8")
+    assert load_file(sectioned_env) == {"section1": {"key1": "value1"}}
+
+    props_file = tmp_path / "app.properties"
+    props_file.write_text(
+        "! bang comment\n# hash comment\napp.Name=MyApp\napp.port: 8080\n",
+        encoding="utf-8",
+    )
+    assert load_file(props_file) == {"app.Name": "MyApp", "app.port": "8080"}
+
+    conf_file = tmp_path / "app.conf"
+    conf_file.write_text("host = localhost\nport = 8080\n", encoding="utf-8")
+    assert load_file(conf_file) == {"host": "localhost", "port": "8080"}
+
+    mixed_conf = tmp_path / "mixed.conf"
+    mixed_conf.write_text("global_key = 1\n[sec]\nk = v\n", encoding="utf-8")
+    assert load_file(mixed_conf) == {"global_key": "1", "sec": {"k": "v"}}
+
+    invalid_env = tmp_path / "invalid.env"
+    invalid_env.write_text("not a valid assignment\n", encoding="utf-8")
+    with pytest.raises(ParsingError):
+        load_file(invalid_env)
