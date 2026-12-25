@@ -1,19 +1,43 @@
 """Utility functions for JSON serialization and deserialization."""
 
 import datetime as dt
+from enum import Enum
 import importlib.util
 import math
 from typing import Any
+import uuid
 
 
 def prepare_json_data(data: Any, *, naive_utc: bool) -> Any:
     """Validate and normalize Python objects consistently across JSON backends.
 
     - Rejects non-finite floats (``NaN``, ``Infinity``, ``-Infinity``) per RFC 8259.
-    - Rejects non-string dictionary keys (normalizing ``str`` subclasses like ``StrEnum``).
+    - Writes dictionary keys as strings: numbers, booleans and None like the ``json`` module,
+      also dates, UUIDs and the values of enums. Rejects other types.
     - Enforces the ``naive_utc`` policy on ``datetime`` objects.
     - Converts ``tuple`` and ``set`` containers to ``list``.
     """
+
+    def _convert_key(key: Any) -> str:  # noqa: PLR0911
+        match _convert(key):
+            case str():  # not `str(key)`: that is the member's name for a `class E(str, Enum)`
+                return str.__str__(key)
+            case None:
+                return "null"
+            case bool():
+                return "true" if key else "false"
+            case int():
+                return int.__repr__(key)
+            case float():
+                return float.__repr__(key)
+            case dt.date() | dt.time() as converted:
+                return converted.isoformat()
+            case uuid.UUID():
+                return str(key)
+            case Enum():
+                return _convert_key(key.value)
+        msg = f"Dict key must be str, got {type(key).__name__}"
+        raise TypeError(msg)
 
     def _convert(obj: Any) -> Any:
         if isinstance(obj, float):
@@ -36,11 +60,7 @@ def prepare_json_data(data: Any, *, naive_utc: bool) -> Any:
         if isinstance(obj, dict):
             result: dict[str, Any] = {}
             for key, value in obj.items():
-                if not isinstance(key, str):
-                    msg = f"Dict key must be str, got {type(key).__name__}"
-                    raise TypeError(msg)
-                # not `str(key)`: that is the name of the member for a `class E(str, Enum)`
-                result[str.__str__(key)] = _convert(value)
+                result[_convert_key(key)] = _convert(value)
             return result
 
         if isinstance(obj, list | tuple | set):

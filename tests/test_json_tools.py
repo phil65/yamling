@@ -2,10 +2,11 @@
 
 from dataclasses import dataclass, field
 import datetime as dt
-from enum import Enum, StrEnum
+from enum import Enum, IntEnum, StrEnum
 import io
 import json
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import pytest
 import upath
@@ -102,13 +103,23 @@ def test_dump_json_naive_datetime_consistent(backend: Any) -> None:
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_dump_json_rejects_non_string_keys(backend: Any) -> None:
+def test_dump_json_keys(backend: Any) -> None:
     class Key(StrEnum):
         A = "a"
 
     assert json.loads(dump_json({Key.A: 1}, backend=backend)) == {"a": 1}
 
-    for bad in ({1: "a"}, {(2, 3): "b"}, {"nested": {1: "a"}}):
+    for data in (
+        {1: "a"},
+        {"nested": {2: 2, True: 1, 1.5: 1, None: BIG}},
+        {IntEnum("I", "A").A: 1},
+    ):
+        assert json.loads(dump_json(data, backend=backend)) == json.loads(json.dumps(data))
+    data = {dt.date(2024, 1, 2): 1, UUID(int=1): 2, Enum("E", {"A": "a"}).A: 3}
+    expected = {"2024-01-02": 1, "00000000-0000-0000-0000-000000000001": 2, "a": 3}
+    assert json.loads(dump_json(data, backend=backend)) == expected
+
+    for bad in ({(2, 3): "b"}, {float("nan"): 1}, {dt.datetime(2024, 1, 2): 1}):
         with pytest.raises(JsonDumpError):
             dump_json(bad, backend=backend)
 
