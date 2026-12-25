@@ -130,6 +130,6 @@ class OrJsonProvider(JsonProviderBase):
             if b"null" in result:
                 _reject_non_finite_floats(data)
             return result.decode()
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, RecursionError) as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"
             raise JsonDumpError(error_msg) from exc
