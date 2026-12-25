@@ -154,7 +154,8 @@ def dump_json(
         JsonDumpError: If serialization fails
         TypeError: If a path is given as second argument
     """
-    if isinstance(indent, str | os.PathLike):  # would silently count as True
+    # A path would silently count as True, as indentation given as spaces does
+    if isinstance(indent, os.PathLike) or (isinstance(indent, str) and indent.strip()):
         msg = "dump_json returns a string, use dump_file to write to a file"
         raise TypeError(msg)
     provider = get_json_provider(backend)

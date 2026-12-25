@@ -50,3 +50,4 @@ def test_dump_json_refuses_a_path(tmp_path: Path) -> None:
         with pytest.raises(TypeError, match="dump_file"):
             dump_json({"a": 1}, target)  # type: ignore[arg-type]
     assert json.loads(dump_json({"a": 1}, True)) == {"a": 1}
+    assert dump_json({"a": 1}, "  ") == dump_json({"a": 1}, True)  # type: ignore[arg-type]
