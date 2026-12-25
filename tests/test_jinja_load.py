@@ -294,3 +294,128 @@ def test_jinja_tag_nested_collections(basic_jinja_env: minijinja.Environment) ->
         "m": {"inner": {"greet": "Hi John"}, "items": ["John"]},
         "s": [["John"]],
     }
+
+
+@pytest.mark.parametrize("mode", ["safe", "full", "unsafe", yaml.SafeLoader])
+def test_resolve_dict_keys_false_keeps_keys_unrendered(
+    mode: object, basic_jinja_env: minijinja.Environment
+) -> None:
+    """With resolve_strings=True and resolve_dict_keys=False, only values are rendered."""
+    yaml_text = dedent("""
+        '{{ key }}': '{{ name }}'
+        nested:
+          '{{ dynamic_key }}': '{{ nested_value }}'
+        items:
+          - '{{ key }}': 'Hello {{ name }}'
+    """)
+    result = load_yaml(
+        yaml_text,
+        mode=mode,  # type: ignore[arg-type]
+        resolve_strings=True,
+        resolve_dict_keys=False,
+        jinja_env=basic_jinja_env,
+    )
+    assert result == {
+        "{{ key }}": "John",
+        "nested": {"{{ dynamic_key }}": "test"},
+        "items": [{"{{ key }}": "Hello John"}],
+    }
+
+
+def test_resolve_dict_keys_false_does_not_collapse_undefined_keys() -> None:
+    """Undefined-variable keys must not render to '' and overwrite each other."""
+    empty_env = minijinja.Environment()
+    yaml_text = "'{{ a }}': 1\n'{{ b }}': 2\n"
+    result = load_yaml(
+        yaml_text,
+        resolve_strings=True,
+        resolve_dict_keys=False,
+        jinja_env=empty_env,
+    )
+    assert result == {"{{ a }}": 1, "{{ b }}": 2}
+
+
+@pytest.mark.parametrize("mode", ["safe", "full", "unsafe", yaml.SafeLoader])
+def test_resolve_dict_keys_true_with_resolve_strings_false(
+    mode: object, basic_jinja_env: minijinja.Environment
+) -> None:
+    """With resolve_dict_keys=True and resolve_strings=False, only dict keys are rendered."""
+    yaml_text = dedent("""
+        '{{ key }}': '{{ name }}'
+        nested:
+          '{{ dynamic_key }}': '{{ nested_value }}'
+        items:
+          - '{{ name }}'
+          - '{{ key }}': '{{ nested_value }}'
+    """)
+    result = load_yaml(
+        yaml_text,
+        mode=mode,  # type: ignore[arg-type]
+        resolve_strings=False,
+        resolve_dict_keys=True,
+        jinja_env=basic_jinja_env,
+    )
+    assert result == {
+        "dynamic_key": "{{ name }}",
+        "nested": {"section": "{{ nested_value }}"},
+        "items": ["{{ name }}", {"dynamic_key": "{{ nested_value }}"}],
+    }
+
+
+def test_resolve_dict_keys_with_aliases_and_merge_keys(
+    basic_jinja_env: minijinja.Environment,
+) -> None:
+    """Anchors shared between key and value contexts respect each context's flag."""
+    yaml_text = dedent("""
+        &k '{{ key }}': *k
+        base: &base
+          '{{ dynamic_key }}': '{{ nested_value }}'
+        merged:
+          <<: *base
+    """)
+    result = load_yaml(
+        yaml_text,
+        resolve_strings=True,
+        resolve_dict_keys=False,
+        jinja_env=basic_jinja_env,
+    )
+    assert result == {
+        "{{ key }}": "dynamic_key",
+        "base": {"{{ dynamic_key }}": "test"},
+        "merged": {"{{ dynamic_key }}": "test"},
+    }
+
+
+def test_resolve_dict_keys_invalid_template_raises(
+    basic_jinja_env: minijinja.Environment,
+) -> None:
+    """Invalid MiniJinja syntax in a rendered key raises TemplateError."""
+    with pytest.raises(minijinja.TemplateError):
+        load_yaml(
+            "'{{ invalid': 1",
+            resolve_strings=False,
+            resolve_dict_keys=True,
+            jinja_env=basic_jinja_env,
+        )
+
+
+def test_resolve_dict_keys_tuple_key(basic_jinja_env: minijinja.Environment) -> None:
+    """Complex keys (like tuples) also respect resolve_dict_keys vs resolve_strings."""
+    yaml_text = "!!python/tuple ['{{ key }}', 1]: '{{ name }}'\n"
+    keep_keys = load_yaml(
+        yaml_text,
+        mode="unsafe",
+        resolve_strings=True,
+        resolve_dict_keys=False,
+        jinja_env=basic_jinja_env,
+    )
+    assert keep_keys == {("{{ key }}", 1): "John"}
+
+    render_keys = load_yaml(
+        yaml_text,
+        mode="unsafe",
+        resolve_strings=False,
+        resolve_dict_keys=True,
+        jinja_env=basic_jinja_env,
+    )
+    assert render_keys == {("dynamic_key", 1): "{{ name }}"}
