@@ -1,5 +1,8 @@
 """Tests for the JSON backends."""
 
+from dataclasses import dataclass, field
+import datetime as dt
+from enum import StrEnum
 import io
 import json
 from typing import TYPE_CHECKING, Any
@@ -7,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import upath
 
-from configz import JsonLoadError, dump_json, load_json
+from configz import JsonDumpError, JsonLoadError, dump_json, load_json
 
 
 if TYPE_CHECKING:
@@ -51,3 +54,138 @@ def test_dump_json_refuses_a_path(tmp_path: Path) -> None:
             dump_json({"a": 1}, target)  # type: ignore[arg-type]
     assert json.loads(dump_json({"a": 1}, True)) == {"a": 1}
     assert dump_json({"a": 1}, "  ") == dump_json({"a": 1}, True)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_big_integers_round_trip_without_precision_loss(backend: Any) -> None:
+    values = [123456789012345678901234567890, -9223372036854775809, 18446744073709551616]
+    raw = "[123456789012345678901234567890, -9223372036854775809, 18446744073709551616]"
+    loaded = load_json(raw, backend=backend)
+    assert loaded == values
+    assert all(type(v) is int for v in loaded)
+
+    dumped = dump_json(values, backend=backend)
+    reloaded = load_json(dumped, backend=backend)
+    assert reloaded == values
+    assert all(type(v) is int for v in reloaded)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_dump_json_rejects_non_finite_floats(backend: Any, value: float) -> None:
+    with pytest.raises(JsonDumpError):
+        dump_json({"a": value}, backend=backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("raw", ['{"a": NaN}', '{"a": Infinity}', '{"a": -Infinity}'])
+def test_load_json_rejects_non_finite_constants(backend: Any, raw: str) -> None:
+    with pytest.raises(JsonLoadError):
+        load_json(raw, backend=backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_dump_json_naive_datetime_consistent(backend: Any) -> None:
+    naive = dt.datetime(2024, 1, 2, 3, 4, 5)
+    with pytest.raises(JsonDumpError):
+        dump_json({"t": naive}, backend=backend)
+
+    dumped = dump_json({"t": naive}, naive_utc=True, backend=backend)
+    parsed = json.loads(dumped)
+    assert parsed["t"].startswith("2024-01-02T03:04:05")
+    assert parsed["t"].endswith(("+00:00", "Z"))
+
+    aware = dt.datetime(2024, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
+    assert json.loads(dump_json({"t": aware}, backend=backend))["t"].startswith(
+        "2024-01-02T03:04:05"
+    )
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_dump_json_rejects_non_string_keys(backend: Any) -> None:
+    class Key(StrEnum):
+        A = "a"
+
+    assert json.loads(dump_json({Key.A: 1}, backend=backend)) == {"a": 1}
+
+    for bad in ({1: "a"}, {(2, 3): "b"}, {"nested": {1: "a"}}):
+        with pytest.raises(JsonDumpError):
+            dump_json(bad, backend=backend)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_dump_json_rejects_non_finite_floats_in_numpy_arrays(backend: Any) -> None:
+    np = pytest.importorskip("numpy")
+    for value in (np.array([1.0, float("nan")]), np.float32("inf"), [np.array([[float("-inf")]])]):
+        with pytest.raises(JsonDumpError):
+            dump_json({"a": value, "b": None}, serialize_numpy=True, backend=backend)
+    data = {"a": np.array([1.5, 2.5]), "b": None, "c": np.arange(6)[::2]}
+    dumped = dump_json(data, serialize_numpy=True, backend=backend)
+    assert json.loads(dumped) == {"a": [1.5, 2.5], "b": None, "c": [0, 2, 4]}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_dump_json_keeps_none_and_the_word_null(backend: Any) -> None:
+    data = {"a": None, "b": "null", "c": [1.5, None], "d": (1, 2)}
+    expected = {"a": None, "b": "null", "c": [1.5, None], "d": [1, 2]}
+    assert json.loads(dump_json(data, backend=backend)) == expected
+
+
+def test_orjson_rejects_non_finite_floats_and_naive_datetimes_in_dataclasses() -> None:
+    @dataclass
+    class Point:
+        x: float
+        at: dt.datetime | None = None
+
+    assert json.loads(dump_json([Point(1.5)], backend="orjson")) == [{"x": 1.5, "at": None}]
+    day = dt.date(2024, 1, 2)
+    assert json.loads(dump_json([day], backend="orjson")) == ["2024-01-02"]
+    for bad in (Point(float("nan")), Point(1.5, dt.datetime(2024, 1, 2))):
+        with pytest.raises(JsonDumpError):
+            dump_json([bad], backend="orjson")
+
+
+def test_orjson_dataclass_attributes_other_than_its_fields() -> None:
+    @dataclass
+    class Record:
+        label: str | None = None
+        computed: float = field(init=False)
+        _hidden: float = float("nan")
+
+    @dataclass(slots=True)
+    class Slotted:
+        x: float | None
+
+    record = Record()
+    assert json.loads(dump_json(record, backend="orjson")) == {"label": None}
+    record.extra = float("nan")  # type: ignore[attr-defined]
+    for bad in (record, [None, Slotted(float("inf"))]):
+        with pytest.raises(JsonDumpError):
+            dump_json(bad, backend="orjson")
+    assert json.loads(dump_json(Slotted(None), backend="orjson")) == {"x": None}
+
+
+BIG = 12345678901234567890123
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (f"{BIG}", BIG),
+        (f"-{BIG}", -BIG),
+        (f'{{"a":{BIG}}}', {"a": BIG}),
+        (f'{{"a":\t{BIG}}}', {"a": BIG}),
+        (f"[1,{BIG},-{BIG}]", [1, BIG, -BIG]),
+        (f"[\r\n{BIG}\r\n]", [BIG]),
+        (
+            f'["id {BIG}", "x{BIG}", 0.1234567890123456789]',
+            [f"id {BIG}", f"x{BIG}", 0.12345678901234568],
+        ),
+        (f"[{BIG}.5, {BIG}e2]", [float(BIG), float(BIG) * 100]),
+    ],
+)
+def test_big_integers_are_found_wherever_they_stand(backend: Any, raw: str, expected: Any) -> None:
+    loaded = load_json(raw, backend=backend)
+    assert loaded == expected
+    assert repr(loaded) == repr(expected)

@@ -2,7 +2,53 @@
 
 import datetime as dt
 import importlib.util
+import math
 from typing import Any
+
+
+def prepare_json_data(data: Any, *, naive_utc: bool) -> Any:
+    """Validate and normalize Python objects consistently across JSON backends.
+
+    - Rejects non-finite floats (``NaN``, ``Infinity``, ``-Infinity``) per RFC 8259.
+    - Rejects non-string dictionary keys (normalizing ``str`` subclasses like ``StrEnum``).
+    - Enforces the ``naive_utc`` policy on ``datetime`` objects.
+    - Converts ``tuple`` and ``set`` containers to ``list``.
+    """
+
+    def _convert(obj: Any) -> Any:
+        if isinstance(obj, float):
+            if not math.isfinite(obj):
+                msg = f"Out of range float values are not JSON compliant: {obj!r}"
+                raise ValueError(msg)
+            return obj
+
+        if isinstance(obj, dt.datetime):
+            if obj.tzinfo is None:
+                if not naive_utc:
+                    msg = (
+                        "Naive datetime objects are not allowed. "
+                        "Set naive_utc=True or provide timezone."
+                    )
+                    raise ValueError(msg)
+                return obj.replace(tzinfo=dt.UTC)
+            return obj
+
+        if isinstance(obj, dict):
+            result: dict[str, Any] = {}
+            for key, value in obj.items():
+                if not isinstance(key, str):
+                    msg = f"Dict key must be str, got {type(key).__name__}"
+                    raise TypeError(msg)
+                norm_key = key if type(key) is str else str(key)
+                result[norm_key] = _convert(value)
+            return result
+
+        if isinstance(obj, list | tuple | set):
+            return [_convert(item) for item in obj]
+
+        return obj
+
+    return _convert(data)
 
 
 def handle_datetimes(data: Any, naive_utc: bool) -> Any:
