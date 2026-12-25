@@ -401,7 +401,8 @@ yaml.dump_file("config.yaml", data)
 Cross-platform JSON handling that works in all environments:
 
 ```python
-from configz import load_json, dump_json, JsonLoadError, JsonDumpError
+from pathlib import Path
+from configz import dump_file, load_json, dump_json, JsonLoadError, JsonDumpError
 
 # Load JSON from various sources
 data = load_json('{"key": "value"}')  # From string
@@ -410,8 +411,8 @@ data = load_json(b'{"key": "value"}')  # From bytes
 
 # Dump JSON to various targets
 json_str = dump_json(data)  # To string
-dump_json(data, Path("output.json"))  # To file
-json_bytes = dump_json(data, return_bytes=True)  # To bytes
+dump_file(data, Path("output.json"))  # To file
+json_bytes = dump_json(data).encode()  # To bytes
 
 # Error handling
 try:
