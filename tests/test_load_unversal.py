@@ -108,6 +108,8 @@ def test_load_invalid_yaml():
 def test_load_invalid_toml():
     with pytest.raises(ParsingError):
         load(INVALID_TOML, "toml")
+    with pytest.raises(ParsingError):  # more digits than Python converts
+        load("a = " + "1" * 5000, "toml")
 
 
 def test_load_invalid_json():

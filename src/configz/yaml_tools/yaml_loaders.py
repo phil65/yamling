@@ -45,10 +45,15 @@ class SupportsRead(Protocol[_T_co]):
 YAMLInput = str | bytes | SupportsRead[str] | SupportsRead[bytes]
 
 
-def _construct_plain(loader: yaml.Loader, value: str) -> Any:
-    """Construct the value which an unquoted scalar with the given text has."""
+# Python can refuse the text of these scalars, e.g. the date 2024-02-30
+_VALUE_TAGS = {f"tag:yaml.org,2002:{name}" for name in ("int", "float", "timestamp")}
+
+
+def _construct_plain(loader: yaml.Loader, node: yaml.Node, value: str) -> Any:
+    """Construct the value which an unquoted scalar with the given text has in place of a node."""
     tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
-    return loader.construct_object(yaml.nodes.ScalarNode(tag, value))
+    plain = yaml.nodes.ScalarNode(tag, value, node.start_mark, node.end_mark)
+    return loader.construct_object(plain)
 
 
 def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
@@ -74,7 +79,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
             if var_name.startswith("${") and var_name.endswith("}"):
                 var_name, separator, fallback = var_name[2:-1].partition(":")
                 if separator:
-                    default = _construct_plain(loader, fallback)
+                    default = _construct_plain(loader, node, fallback)
             env_vars = [var_name]
 
         case yaml.nodes.SequenceNode():
@@ -94,7 +99,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
 
     for var in env_vars:
         if var in os.environ:
-            return _construct_plain(loader, os.environ[var])
+            return _construct_plain(loader, node, os.environ[var])
 
     return default
 
@@ -328,7 +333,7 @@ def get_loader(
                 node, deep=deep
             )
         except (ValueError, OverflowError) as exc:
-            if not isinstance(node, yaml.ScalarNode):
+            if node.tag not in _VALUE_TAGS:  # from a tag handler or a template function
                 raise
             raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
 

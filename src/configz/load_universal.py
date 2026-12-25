@@ -301,7 +301,7 @@ def load[T](
 
             try:
                 data = tomllib.loads(text, **kwargs)
-            except tomllib.TOMLDecodeError as e:
+            except ValueError as e:  # TOMLDecodeError, or a number with too many digits
                 logger.exception("Failed to load TOML data")
                 msg = f"Failed to parse TOML data: {e}"
                 raise exceptions.ParsingError(msg, e) from e

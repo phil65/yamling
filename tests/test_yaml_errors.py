@@ -71,3 +71,28 @@ def test_invalid_scalar_values_are_parsing_errors_with_a_location(text: str, lin
     assert isinstance(source_error, yaml.constructor.ConstructorError)
     assert source_error.problem_mark is not None
     assert source_error.problem_mark.line == line
+
+
+@pytest.mark.parametrize("text", ["x: !ENV RELEASED", "x: !ENV ${MISSING:2024-02-30}"])
+def test_invalid_env_values_have_a_location(text: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RELEASED", "2024-02-30")
+    monkeypatch.delenv("MISSING", raising=False)
+    with pytest.raises(configz.YAMLError) as exc_info:
+        configz.load_yaml(text)
+    assert "day 30" in exc_info.value.format()
+    assert isinstance(exc_info.value.original_error, yaml.MarkedYAMLError)
+    assert exc_info.value.original_error.problem_mark is not None
+
+
+def test_errors_of_tag_handlers_are_not_changed() -> None:
+    """Callers get the exception of their own handler, for scalars as for mappings."""
+
+    def fail(data: Any) -> None:
+        msg = "port out of range"
+        raise ValueError(msg)
+
+    parser = configz.YAMLParser()
+    parser.register_handler("port", fail)
+    for text in ("x: !port 99999", "x: !port {number: 99999}"):
+        with pytest.raises(ValueError, match="port out of range"):
+            parser.load_yaml(text)
