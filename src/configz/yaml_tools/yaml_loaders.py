@@ -1,12 +1,12 @@
 """YAML handling utilities with enhanced loading and dumping capabilities."""
 
-import collections.abc
 import dataclasses
 import functools
 import logging
 import os
 import re
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import upath
 from upathtools import core, to_upath
@@ -45,10 +45,15 @@ class SupportsRead(Protocol[_T_co]):
 YAMLInput = str | bytes | SupportsRead[str] | SupportsRead[bytes]
 
 
-def _construct_plain(loader: yaml.Loader, value: str) -> Any:
-    """Construct the value which an unquoted scalar with the given text has."""
+# Python can refuse the text of these scalars, e.g. the date 2024-02-30
+_VALUE_TAGS = {f"tag:yaml.org,2002:{name}" for name in ("int", "float", "timestamp")}
+
+
+def _construct_plain(loader: yaml.Loader, node: yaml.Node, value: str) -> Any:
+    """Construct the value which an unquoted scalar with the given text has in place of a node."""
     tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
-    return loader.construct_object(yaml.nodes.ScalarNode(tag, value))
+    plain = yaml.nodes.ScalarNode(tag, value, node.start_mark, node.end_mark)
+    return loader.construct_object(plain)
 
 
 def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
@@ -74,7 +79,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
             if var_name.startswith("${") and var_name.endswith("}"):
                 var_name, separator, fallback = var_name[2:-1].partition(":")
                 if separator:
-                    default = _construct_plain(loader, fallback)
+                    default = _construct_plain(loader, node, fallback)
             env_vars = [var_name]
 
         case yaml.nodes.SequenceNode():
@@ -94,7 +99,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
 
     for var in env_vars:
         if var in os.environ:
-            return _construct_plain(loader, os.environ[var])
+            return _construct_plain(loader, node, os.environ[var])
 
     return default
 
@@ -102,105 +107,72 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
 def get_jinja_constructor(
     env: minijinja.Environment | None,
     resolve_strings: bool = True,
-    resolve_dict_keys: bool = False,
 ) -> Callable[[yaml.Loader, yaml.Node], Any]:
     """Create a constructor that resolves strings using a MiniJinja environment.
 
     Args:
         env: MiniJinja environment to use for template resolution
-        resolve_strings: Whether to resolve string values
-        resolve_dict_keys: Whether to resolve dictionary keys
+        resolve_strings: Whether to resolve the strings
 
     Returns:
         Constructor function for YAML loader
     """
-    if env is None:
+    if env is None or not resolve_strings:
         return construct_scalar
 
-    import minijinja
-
-    jinja_env = env
-
-    def construct_jinja_str(loader: yaml.Loader, node: yaml.Node) -> Any:  # noqa: PLR0911
-        try:
-            in_key = getattr(loader, "_in_mapping_key", 0) > 0
-            should_render = resolve_dict_keys if in_key else resolve_strings
-
-            match node:
-                case yaml.ScalarNode():
-                    scalar_val = loader.construct_scalar(node)
-                    if should_render and isinstance(scalar_val, str):
-                        return jinja_env.render_str(scalar_val)
-                    return scalar_val
-
-                case yaml.MappingNode():
-                    map_val = loader.construct_mapping(node)
-                    if resolve_dict_keys:
-                        return {
-                            (jinja_env.render_str(k) if isinstance(k, str) else k): v
-                            for k, v in map_val.items()
-                        }
-                    return map_val
-
-                case yaml.SequenceNode():
-                    return loader.construct_sequence(node)
-
-                case _:
-                    return construct_scalar(loader, node)
-
-        except minijinja.TemplateError:  # Handle MiniJinja errors separately
-            raise  # Re-raise MiniJinja errors
-        except Exception:  # Handle other exceptions
-            logger.exception("Error in MiniJinja constructor")
-            return construct_scalar(loader, node)
+    def construct_jinja_str(loader: yaml.Loader, node: yaml.Node) -> Any:
+        value = construct_scalar(loader, node)
+        return env.render_str(value) if isinstance(value, str) else value
 
     return construct_jinja_str
 
 
-def _attach_jinja_mapping_constructor(
-    loader_cls: typedefs.LoaderType,
-    env: minijinja.Environment,
-    *,
-    resolve_dict_keys: bool,
-) -> None:
-    """Override ``construct_mapping`` so mapping keys follow ``resolve_dict_keys``."""
+# The tag of strings in mapping keys, so that they can be constructed differently from values
+_KEY_TAG = "tag:configz,mapping-key"
 
-    def construct_mapping(self: Any, node: yaml.Node, deep: bool = False) -> dict[Any, Any]:
-        if not isinstance(node, yaml.MappingNode):
-            node_id = getattr(node, "id", type(node).__name__)
-            raise yaml.constructor.ConstructorError(
-                None,
-                None,
-                f"expected a mapping node, but found {node_id}",
-                node.start_mark,
+
+def _mark_key(node: yaml.Node) -> yaml.Node:
+    """Return the node of a mapping key with its strings tagged as such.
+
+    The node itself stays as it is: an alias can use it as a value.
+    """
+    match node:
+        case yaml.ScalarNode(tag="tag:yaml.org,2002:str"):
+            return yaml.ScalarNode(
+                _KEY_TAG, node.value, node.start_mark, node.end_mark, style=node.style
             )
-        if hasattr(self, "flatten_mapping"):
-            self.flatten_mapping(node)
-        mapping: dict[Any, Any] = {}
-        for key_node, value_node in node.value:
-            if isinstance(key_node, yaml.ScalarNode) and key_node.tag == "tag:yaml.org,2002:str":
-                raw_key = self.construct_scalar(key_node)
-                key: Any = env.render_str(raw_key) if resolve_dict_keys else raw_key
-            else:
-                self._in_mapping_key = getattr(self, "_in_mapping_key", 0) + 1
-                try:
-                    key = self.construct_object(key_node, deep=deep)
-                finally:
-                    self._in_mapping_key -= 1
-            if not isinstance(key, collections.abc.Hashable):
-                raise yaml.constructor.ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found unhashable key",
-                    key_node.start_mark,
-                )
-            mapping[key] = self.construct_object(value_node, deep=deep)
-        return mapping
+        case yaml.SequenceNode():  # e.g. a tuple
+            items = [_mark_key(item) for item in node.value]
+            return yaml.SequenceNode(
+                node.tag, items, node.start_mark, node.end_mark, flow_style=node.flow_style
+            )
+        case _:
+            return node
 
-    loader_cls.construct_mapping = construct_mapping  # ty: ignore[invalid-assignment]
+
+def _mark_mapping_keys(loader_cls: typedefs.LoaderType) -> None:
+    """Make a loader tag the strings in mapping keys, on top of what its own methods do."""
+
+    def wrap(method: Callable[..., Any], mark_after: bool) -> Callable[..., Any]:
+        @functools.wraps(method)
+        def wrapped(self: Any, node: yaml.Node, *args: Any, **kwargs: Any) -> Any:
+            if not mark_after and isinstance(node, yaml.MappingNode):
+                node.value = [(_mark_key(key), value) for key, value in node.value]
+            result = method(self, node, *args, **kwargs)
+            if mark_after:
+                node.value = [(_mark_key(key), value) for key, value in node.value]
+            return result
+
+        return wrapped
+
+    # `flatten_mapping` replaces a `<<` key with the pairs of the mappings it refers to
+    for name, mark_after in (("construct_mapping", False), ("flatten_mapping", True)):
+        if method := getattr(loader_cls, name, None):
+            setattr(loader_cls, name, wrap(method, mark_after))
 
 
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
+_URL_BASE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def _is_windows_absolute(urlpath: Any) -> bool:
@@ -208,20 +180,60 @@ def _is_windows_absolute(urlpath: Any) -> bool:
     return isinstance(urlpath, str) and _WINDOWS_ABSOLUTE.match(urlpath) is not None
 
 
+def _join_url_base(base_url: str, urlpath: str) -> str:
+    """Join a relative path onto a URL base (``scheme://host/dir``) without collapsing ``//``."""
+    base_sr = urlsplit(base_url)
+    base_path = base_sr.path or "/"
+    if not base_path.endswith("/"):
+        base_path += "/"
+    # Use a known relative-capable scheme so RFC 3986 resolution works for any scheme.
+    joined = urljoin(urlunsplit(("http", base_sr.netloc, base_path, "", "")), urlpath)
+    joined_sr = urlsplit(joined)
+    return urlunsplit((
+        base_sr.scheme,
+        joined_sr.netloc,
+        joined_sr.path,
+        joined_sr.query,
+        joined_sr.fragment,
+    ))
+
+
 @functools.cache
 def _include_constructor_class() -> type[yaml_include.Constructor]:
     import yaml_include
+    from yaml_include.constructor import WILDCARDS_PATTERN, load_open_file
 
     class IncludeConstructor(yaml_include.Constructor):
-        """yaml_include's constructor; absolute Windows paths ignore ``base_dir``.
+        """yaml_include's constructor with Windows-drive and URL ``base_dir`` fixes.
 
-        yaml_include joins ``base_dir`` into the "path" of anything with a URL scheme,
-        and for a drive path that is the drive letter (``c:C:/base/x.yml``).
+        yaml_include joins ``base_dir`` via ``pathlib.Path``:
+        - For a Windows drive path, urlsplit treats the drive letter as a scheme and
+          produces ``c:C:/base/x.yml``.
+        - For a URL ``base_dir`` (such as ``http://host/dir``), ``Path`` collapses
+          ``http://`` to ``http:/``.
         """
 
         def load(self, loader_type: Any, data: Any) -> Any:
-            if self.base_dir is not None and _is_windows_absolute(data.urlpath):
-                return dataclasses.replace(self, base_dir=None).load(loader_type, data)
+            if self.base_dir is not None:
+                if _is_windows_absolute(data.urlpath):
+                    return dataclasses.replace(self, base_dir=None).load(loader_type, data)
+                raw_base = self.base_dir() if callable(self.base_dir) else self.base_dir
+                base_str = (
+                    os.fspath(raw_base) if isinstance(raw_base, os.PathLike) else str(raw_base)
+                )
+                if _URL_BASE.match(base_str) is not None:
+                    if urlsplit(data.urlpath).scheme:
+                        return dataclasses.replace(self, base_dir=None).load(loader_type, data)
+                    joined = _join_url_base(base_str, data.urlpath)
+                    if WILDCARDS_PATTERN.match(urlsplit(joined).path):
+                        items: list[Any] = []
+                        for path in self.fs.glob(joined):  # not a new filesystem without options
+                            with self.fs.open(path) as of_:
+                                item = load_open_file(of_, loader_type, path, self.custom_loader)
+                            items.extend(item) if data.flatten else items.append(item)
+                        return items
+                    with self.fs.open(joined, *data.sequence_params, **data.mapping_params) as of_:
+                        return load_open_file(of_, loader_type, joined, self.custom_loader)
             return super().load(loader_type, data)
 
     return IncludeConstructor
@@ -314,6 +326,18 @@ def get_loader(
         Enhanced loader class
     """
     loader_cls = utils.create_subclass(base_loader_cls)
+
+    def construct_object(self: Any, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            return super(loader_cls, self).construct_object(  # ty: ignore[invalid-super-argument]
+                node, deep=deep
+            )
+        except (ValueError, OverflowError) as exc:
+            if node.tag not in _VALUE_TAGS:  # from a tag handler or a template function
+                raise
+            raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
+
+    loader_cls.construct_object = construct_object  # ty: ignore[invalid-assignment]
     if variables:
         var_ctor = variable.ConfigConstructor(variables)
         loader_cls.add_constructor("!var", var_ctor.construct_variable)
@@ -326,15 +350,12 @@ def get_loader(
         loader_cls.add_constructor("!ENV", get_env_constructor)
 
     if (resolve_dict_keys or resolve_strings) and jinja_env is not None:
-        j_ctor = get_jinja_constructor(
-            jinja_env,
-            resolve_strings=resolve_strings,
-            resolve_dict_keys=resolve_dict_keys,
-        )
-        loader_cls.add_constructor("tag:yaml.org,2002:str", j_ctor)
-        _attach_jinja_mapping_constructor(
-            loader_cls, jinja_env, resolve_dict_keys=resolve_dict_keys
-        )
+        for tag, resolve in (
+            ("tag:yaml.org,2002:str", resolve_strings),
+            (_KEY_TAG, resolve_dict_keys),
+        ):
+            loader_cls.add_constructor(tag, get_jinja_constructor(jinja_env, resolve))
+        _mark_mapping_keys(loader_cls)
 
     return loader_cls
 

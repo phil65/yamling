@@ -58,3 +58,9 @@ def test_dump_toml_names_the_missing_package(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setitem(sys.modules, "tomli_w", None)
     with pytest.raises(TomlDumpError, match=r"configz\[toml\]"):
         dump_toml({"a": 1}, backend="tomllib")
+
+
+@pytest.mark.parametrize("data", ["a = " + "1" * 5000, b"a = \xff"])
+def test_tomllib_wraps_value_errors_as_toml_load_errors(data: str | bytes) -> None:
+    with pytest.raises(TomlLoadError):
+        load_toml(data, backend="tomllib")
