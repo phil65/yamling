@@ -7,6 +7,7 @@ import logging
 import os
 import re
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, overload
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import upath
 from upathtools import core, to_upath
@@ -201,6 +202,7 @@ def _attach_jinja_mapping_constructor(
 
 
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
+_URL_BASE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
 
 def _is_windows_absolute(urlpath: Any) -> bool:
@@ -208,20 +210,60 @@ def _is_windows_absolute(urlpath: Any) -> bool:
     return isinstance(urlpath, str) and _WINDOWS_ABSOLUTE.match(urlpath) is not None
 
 
+def _join_url_base(base_url: str, urlpath: str) -> str:
+    """Join a relative path onto a URL base (``scheme://host/dir``) without collapsing ``//``."""
+    base_sr = urlsplit(base_url)
+    base_path = base_sr.path or "/"
+    if not base_path.endswith("/"):
+        base_path += "/"
+    # Use a known relative-capable scheme so RFC 3986 resolution works for any scheme.
+    joined = urljoin(urlunsplit(("http", base_sr.netloc, base_path, "", "")), urlpath)
+    joined_sr = urlsplit(joined)
+    return urlunsplit((
+        base_sr.scheme,
+        joined_sr.netloc,
+        joined_sr.path,
+        joined_sr.query,
+        joined_sr.fragment,
+    ))
+
+
 @functools.cache
 def _include_constructor_class() -> type[yaml_include.Constructor]:
     import yaml_include
+    from yaml_include.constructor import WILDCARDS_PATTERN, load_open_file
 
     class IncludeConstructor(yaml_include.Constructor):
-        """yaml_include's constructor; absolute Windows paths ignore ``base_dir``.
+        """yaml_include's constructor with Windows-drive and URL ``base_dir`` fixes.
 
-        yaml_include joins ``base_dir`` into the "path" of anything with a URL scheme,
-        and for a drive path that is the drive letter (``c:C:/base/x.yml``).
+        yaml_include joins ``base_dir`` via ``pathlib.Path``:
+        - For a Windows drive path, urlsplit treats the drive letter as a scheme and
+          produces ``c:C:/base/x.yml``.
+        - For a URL ``base_dir`` (such as ``http://host/dir``), ``Path`` collapses
+          ``http://`` to ``http:/``.
         """
 
         def load(self, loader_type: Any, data: Any) -> Any:
-            if self.base_dir is not None and _is_windows_absolute(data.urlpath):
-                return dataclasses.replace(self, base_dir=None).load(loader_type, data)
+            if self.base_dir is not None:
+                if _is_windows_absolute(data.urlpath):
+                    return dataclasses.replace(self, base_dir=None).load(loader_type, data)
+                raw_base = self.base_dir() if callable(self.base_dir) else self.base_dir
+                base_str = (
+                    os.fspath(raw_base) if isinstance(raw_base, os.PathLike) else str(raw_base)
+                )
+                if _URL_BASE.match(base_str) is not None:
+                    if urlsplit(data.urlpath).scheme:
+                        return dataclasses.replace(self, base_dir=None).load(loader_type, data)
+                    joined = _join_url_base(base_str, data.urlpath)
+                    if WILDCARDS_PATTERN.match(urlsplit(joined).path):
+                        items: list[Any] = []
+                        for path in self.fs.glob(joined):  # not a new filesystem without options
+                            with self.fs.open(path) as of_:
+                                item = load_open_file(of_, loader_type, path, self.custom_loader)
+                            items.extend(item) if data.flatten else items.append(item)
+                        return items
+                    with self.fs.open(joined, *data.sequence_params, **data.mapping_params) as of_:
+                        return load_open_file(of_, loader_type, joined, self.custom_loader)
             return super().load(loader_type, data)
 
     return IncludeConstructor
