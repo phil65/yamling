@@ -1,16 +1,49 @@
 """OrJSON provider implementation."""
 
+import dataclasses
+import datetime as dt
+from enum import Enum
 from io import TextIOWrapper
+import json
 import re
 from typing import Any
 
 from configz.json_tools.base import JsonDumpError, JsonLoadError, JsonProviderBase
 from configz.json_tools.stdlib_provider.provider import StdLibProvider
-from configz.json_tools.utils import prepare_json_data
+from configz.json_tools.utils import prepare_json_data, prepare_numpy_arrays
 
 
 # Integers with >= 19 digits can exceed 64 bits; orjson parses those as float64.
 _BIG_INT_RE = re.compile(rb"(?<![0-9.])\d{19,}(?![0-9.eE])")
+# Every digit as 0, and all that can stand before a number as a comma: finding `,000...` this way is
+# many times faster than the regex, which then only has to look at the few texts that have it.
+_NUMBER_STARTS = bytes.maketrans(b"123456789[: \t\r\n-", b"000000000,,,,,,,")
+_LONG_NUMBER = b"0" * 19
+
+
+def _may_have_big_int(raw: bytes) -> bool:
+    marked = raw.translate(_NUMBER_STARTS)
+    if b"," + _LONG_NUMBER not in marked and not marked.startswith(_LONG_NUMBER):
+        return False
+    return _BIG_INT_RE.search(raw) is not None
+
+
+def _reject_non_finite_floats(data: Any) -> None:
+    """Raise ValueError for NaN and Infinity, which orjson writes as null.
+
+    Encodes with the stdlib, whose C encoder is several times faster than a walk in Python.
+    """
+
+    def contents(obj: Any) -> Any:
+        if dataclasses.is_dataclass(obj):
+            names = [f.name for f in dataclasses.fields(obj) if not f.name.startswith("_")]
+            return {name: getattr(obj, name) for name in names}
+        if isinstance(obj, Enum):
+            return obj.value
+        # numpy arrays and scalars
+        return obj.tolist() if hasattr(obj, "tolist") else None
+
+    json.dumps(data, allow_nan=False, default=contents)
 
 
 class OrJsonProvider(JsonProviderBase):
@@ -35,7 +68,7 @@ class OrJsonProvider(JsonProviderBase):
                 case bytes():
                     source_content = data.decode(errors="replace")
                     raw_bytes = data
-            if _BIG_INT_RE.search(raw_bytes) is not None:
+            if _may_have_big_int(raw_bytes):
                 return StdLibProvider.load_json(raw_bytes)
             return orjson.loads(raw_bytes)
         except orjson.JSONDecodeError as exc:
@@ -57,29 +90,43 @@ class OrJsonProvider(JsonProviderBase):
         """Dump data to JSON string using orjson."""
         import orjson
 
+        def default(obj: Any) -> Any:
+            if isinstance(obj, dt.datetime):
+                return prepare_json_data(obj, naive_utc=naive_utc).isoformat()
+            if isinstance(obj, dt.date | dt.time):
+                return obj.isoformat()
+            msg = f"Type is not JSON serializable: {type(obj).__name__}"
+            raise TypeError(msg)
+
         try:
-            data = prepare_json_data(data, naive_utc=naive_utc)
-            options = 0
+            options = orjson.OPT_PASSTHROUGH_DATETIME
             if indent:
-                options = orjson.OPT_INDENT_2
-            if naive_utc:
-                options |= orjson.OPT_NAIVE_UTC
+                options |= orjson.OPT_INDENT_2
             if serialize_numpy:
                 options |= orjson.OPT_SERIALIZE_NUMPY
             if sort_keys:
                 options |= orjson.OPT_SORT_KEYS
             try:
-                result = orjson.dumps(data, option=options)
-            except TypeError as exc:
-                if "Integer exceeds 64-bit range" in str(exc):
-                    return StdLibProvider.dump_json(
-                        data,
-                        indent=indent,
-                        naive_utc=naive_utc,
-                        serialize_numpy=serialize_numpy,
-                        sort_keys=sort_keys,
-                    )
-                raise
+                result = orjson.dumps(data, default=default, option=options)
+            except TypeError:
+                # Refused: normalize what the other backends take too, or get the reason
+                if serialize_numpy:
+                    data = prepare_numpy_arrays(data)
+                data = prepare_json_data(data, naive_utc=naive_utc)
+                try:
+                    result = orjson.dumps(data, default=default, option=options)
+                except TypeError as exc:
+                    if "Integer exceeds 64-bit range" in str(exc):
+                        return StdLibProvider.dump_json(
+                            data,
+                            indent=indent,
+                            naive_utc=naive_utc,
+                            serialize_numpy=serialize_numpy,
+                            sort_keys=sort_keys,
+                        )
+                    raise
+            if b"null" in result:
+                _reject_non_finite_floats(data)
             return result.decode()
         except (TypeError, ValueError) as exc:
             error_msg = f"Cannot serialize to JSON: {exc}"
