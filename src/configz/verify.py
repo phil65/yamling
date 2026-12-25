@@ -26,9 +26,12 @@ def verify_type[T](data: Any, type_hint: type[T]) -> T:
 
     # Use pydantic for complex types
     try:
-        from pydantic import TypeAdapter
+        from pydantic import ConfigDict, PydanticSchemaGenerationError, TypeAdapter
 
-        adapter = TypeAdapter(type_hint)
+        try:
+            adapter = TypeAdapter(type_hint)
+        except PydanticSchemaGenerationError:  # plain classes: only check the instance
+            adapter = TypeAdapter(type_hint, config=ConfigDict(arbitrary_types_allowed=True))
         return adapter.validate_python(data)
     except Exception as e:
         msg = f"Data doesn't match type {type_hint.__name__}: {e}"
