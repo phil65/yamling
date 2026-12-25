@@ -67,7 +67,7 @@ class TomlLibProvider(TomlProviderBase):
                 case str():
                     source_content = data
                     return tomllib.loads(data)
-        except tomllib.TOMLDecodeError as exc:
+        except ValueError as exc:
             msg, line, column = _extract_tomllib_error_info(exc, source_content)
             source_path: str | Path | None = (
                 str(data) if isinstance(data, UPath) else (data if isinstance(data, Path) else None)

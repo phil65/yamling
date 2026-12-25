@@ -321,6 +321,18 @@ def get_loader(
         Enhanced loader class
     """
     loader_cls = utils.create_subclass(base_loader_cls)
+
+    def construct_object(self: Any, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            return super(loader_cls, self).construct_object(  # ty: ignore[invalid-super-argument]
+                node, deep=deep
+            )
+        except (ValueError, OverflowError) as exc:
+            if not isinstance(node, yaml.ScalarNode):
+                raise
+            raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
+
+    loader_cls.construct_object = construct_object  # ty: ignore[invalid-assignment]
     if variables:
         var_ctor = variable.ConfigConstructor(variables)
         loader_cls.add_constructor("!var", var_ctor.construct_variable)
