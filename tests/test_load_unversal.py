@@ -386,3 +386,11 @@ def test_load_file_properties_last_key_counts(tmp_path: Path) -> None:
     path = tmp_path / "a.properties"
     path.write_text("a=1\na=2\n", encoding="utf-8")
     assert load_file(path) == {"a": "2"}
+
+
+@pytest.mark.parametrize("content", ["/* " * 60_000, '"' + '\\"' * 60_000, "[1] /*/"])
+def test_load_file_jsonc_not_closed(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "a.jsonc"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ParsingError):  # and not after minutes
+        load_file(path)

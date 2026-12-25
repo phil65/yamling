@@ -16,8 +16,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 ENV_VAR_PATTERN = re.compile(r"\{env:([^:}]+)(?::([^}]*))?\}")
-_JSONC_TOKEN_RE = re.compile(r'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/')
-_JSONC_TRAILING_COMMA_RE = re.compile(r'"(?:\\.|[^"\\])*"|(,)(?=\s*[}\]])')
+# What is not closed is one token up to the end of the text, which the JSON parser then refuses
+_JSONC_STRING = r'"(?:\\.|[^"\\])*+"?'
+_JSONC_TOKEN_RE = re.compile(rf"{_JSONC_STRING}|//[^\r\n]*|/\*.*?(\*/|\Z)", re.DOTALL)
+_JSONC_TRAILING_COMMA_RE = re.compile(rf"{_JSONC_STRING}|(,)(?=\s*[}}\]])", re.DOTALL)
 
 
 def _strip_jsonc(text: str) -> str:
@@ -25,7 +27,7 @@ def _strip_jsonc(text: str) -> str:
 
     def _replace_comment(match: re.Match[str]) -> str:
         token = match.group(0)
-        if token.startswith('"'):
+        if token.startswith('"') or match.group(1) == "":
             return token
         return "".join(ch if ch in "\r\n" else " " for ch in token)
 
