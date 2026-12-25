@@ -70,6 +70,7 @@ dev = [
   "pytest-cov",
   "pytest-xdist",  # CI runs the tests in parallel (-n auto)
   # Only add below (Copier)
+  "upathtools[httpx]",  # !include from a URL
 ]
 benchmark = ["pyinstrument"]
 docs = [
