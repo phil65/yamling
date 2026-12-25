@@ -39,8 +39,8 @@ def prepare_json_data(data: Any, *, naive_utc: bool) -> Any:
                 if not isinstance(key, str):
                     msg = f"Dict key must be str, got {type(key).__name__}"
                     raise TypeError(msg)
-                norm_key = key if type(key) is str else str(key)
-                result[norm_key] = _convert(value)
+                # not `str(key)`: that is the name of the member for a `class E(str, Enum)`
+                result[str.__str__(key)] = _convert(value)
             return result
 
         if isinstance(obj, list | tuple | set):

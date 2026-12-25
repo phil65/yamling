@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 import datetime as dt
-from enum import StrEnum
+from enum import Enum, StrEnum
 import io
 import json
 from typing import TYPE_CHECKING, Any
@@ -189,3 +189,21 @@ def test_big_integers_are_found_wherever_they_stand(backend: Any, raw: str, expe
     loaded = load_json(raw, backend=backend)
     assert loaded == expected
     assert repr(loaded) == repr(expected)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_dump_json_uses_the_value_of_string_enum_keys(backend: Any) -> None:
+    class Color(str, Enum):  # noqa: UP042
+        RED = "red"
+
+    for data in ({Color.RED: 1}, {"a": [{Color.RED: BIG}]}):
+        loaded = json.loads(dump_json(data, backend=backend))
+        assert loaded == json.loads(json.dumps(data))
+        assert "Color" not in str(loaded)
+
+
+def test_dump_json_circular_data() -> None:
+    data: list[Any] = []
+    data.append(data)
+    with pytest.raises(JsonDumpError):
+        dump_json(data, backend="orjson")
