@@ -190,3 +190,86 @@ def test_include_absolute_windows_path_ignores_base_dir(
     constructor.load(yaml.SafeLoader, yaml_include.Data(urlpath))
     (base_dir,) = seen
     assert (base_dir is not None) is base_dir_used  # Windows makes "/base" "D:/base"
+
+
+def test_include_http_base_path_preserves_url_scheme(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Relative !include against an HTTP(S) base must join as a URL, not via pathlib."""
+    import http.server
+    import threading
+
+    from upathtools import core
+    from upathtools.filesystems.httpx_fs import HTTPFileSystem
+
+    files = {
+        "/sub/leaf.yaml": b"leaf: 1\n",
+        "/dir/sub/leaf.yaml": b"leaf: 2\n",
+        "/dir/sibling.yaml": b"leaf: 3\n",
+        "/dir/leaf.yaml?v=1": b"leaf: 4\n",
+    }
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = files.get(self.path)
+            if body is None:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    http_fs = HTTPFileSystem()
+    monkeypatch.setattr(core, "url_to_fs", lambda url, **kw: (http_fs, url))
+
+    try:
+        base = f"http://127.0.0.1:{port}"
+        assert configz.load_yaml(
+            "a: !include sub/leaf.yaml",
+            mode="safe",
+            include_base_path=f"{base}/",
+        ) == {"a": {"leaf": 1}}
+        assert configz.load_yaml(
+            "a: !include sub/leaf.yaml",
+            mode="safe",
+            include_base_path=f"{base}/dir",
+        ) == {"a": {"leaf": 2}}
+        assert configz.load_yaml(
+            "a: !include ../sibling.yaml",
+            mode="safe",
+            include_base_path=f"{base}/dir/sub/",
+        ) == {"a": {"leaf": 3}}
+        assert configz.load_yaml(
+            "a: !include leaf.yaml?v=1",
+            mode="safe",
+            include_base_path=f"{base}/dir/",
+        ) == {"a": {"leaf": 4}}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_include_url_base_with_absolute_url_include(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An absolute URL in !include ignores a URL base_dir instead of joining paths."""
+    seen: list[tuple[object, str]] = []
+    monkeypatch.setattr(
+        yaml_include.Constructor,
+        "load",
+        lambda self, loader_type, data: seen.append((self.base_dir, data.urlpath)),
+    )
+    constructor = yaml_loaders.get_include_constructor(
+        fs=None, base_dir="https://example.com/base/"
+    )
+    constructor.load(yaml.SafeLoader, yaml_include.Data("https://other.example/x.yaml"))
+    assert seen == [(None, "https://other.example/x.yaml")]
