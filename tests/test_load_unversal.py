@@ -319,3 +319,70 @@ def test_load_file_sectionless_env_properties_conf(tmp_path: Path) -> None:
     invalid_env.write_text("not a valid assignment\n", encoding="utf-8")
     with pytest.raises(ParsingError):
         load_file(invalid_env)
+
+
+@pytest.mark.parametrize("ext", ["env", "properties", "conf"])
+def test_load_file_with_sections_is_the_same_for_all_extensions(tmp_path: Path, ext: str) -> None:
+    path = tmp_path / f"app.{ext}"
+    path.write_text("[Server]\nHost = x\nPort: 80\n", encoding="utf-8")
+    assert load_file(path) == {"Server": {"host": "x", "port": "80"}}
+
+
+def test_load_file_env_syntax(tmp_path: Path) -> None:
+    content = """\
+# comment
+export TOKEN=abc
+QUOTED="a b # c"  # comment
+SINGLE='it\\n'
+ESCAPED="say \\"hi\\"\\n"
+INLINE=1 # comment
+HASH=a#b
+EMPTY=
+NOTHING= # comment
+JSON={"a": 1}
+  INDENTED=1
+KEY="-----BEGIN
+abc=
+-----END"
+TOKEN=last
+"""
+    path = tmp_path / ".env.env"
+    path.write_text(content, encoding="utf-8")
+    assert load_file(path) == {
+        "TOKEN": "last",
+        "QUOTED": "a b # c",
+        "SINGLE": "it\\n",
+        "ESCAPED": 'say "hi"\n',
+        "INLINE": "1",
+        "HASH": "a#b",
+        "EMPTY": "",
+        "NOTHING": "",
+        "JSON": '{"a": 1}',
+        "INDENTED": "1",
+        "KEY": "-----BEGIN\nabc=\n-----END",
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "message"),
+    [
+        ("a.env", "A=1\nB\n", "line 2 is not"),
+        ("a.env", "A=1\nB='x\nC=1\n", "line 2 is not closed"),
+        ("a.env", "A='x' y\n", "line 1"),
+        ("a.conf", "a=1\nnope\n", r"\[line +2\]"),
+        ("a.conf", "a=1\n[a]\nb=2\n", "both a key and a section"),
+    ],
+)
+def test_load_file_sectionless_errors(
+    tmp_path: Path, name: str, content: str, message: str
+) -> None:
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ParsingError, match=message):
+        load_file(path)
+
+
+def test_load_file_properties_last_key_counts(tmp_path: Path) -> None:
+    path = tmp_path / "a.properties"
+    path.write_text("a=1\na=2\n", encoding="utf-8")
+    assert load_file(path) == {"a": "2"}

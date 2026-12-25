@@ -36,48 +36,82 @@ def _strip_jsonc(text: str) -> str:
     )
 
 
-def _parse_ini(
-    text: str,
-    *,
-    preserve_case: bool = False,
-    **kwargs: Any,
-) -> dict[str, Any]:
-    """Parse INI or section-less key=value text into a dictionary."""
+def _parse_ini(text: str, flat_format: str | None = None, **kwargs: Any) -> dict[str, Any]:
+    """Parse INI text into a dictionary, with the keys before any section at the top level.
+
+    Args:
+        text: The text to parse
+        flat_format: ".env" or ".properties" for the rules of these files, which apply when
+                     the text does not start with a section
+        **kwargs: Options for the parser
+    """
     # A "%" is usually meant literally: no interpolation unless the caller asks for it
     kwargs.setdefault("interpolation", None)
-
-    def _make_parser() -> configparser.ConfigParser:
-        parser = configparser.ConfigParser(**kwargs)
-        if preserve_case:
-            parser.optionxform = str  # ty: ignore[invalid-assignment]
-        return parser
-
-    parser = _make_parser()
+    parser = configparser.ConfigParser(**kwargs)
+    top_level: dict[str, str] = {}
     try:
         parser.read_string(text)
     except configparser.MissingSectionHeaderError:
-        sentinel = "__configz_root__"
-        while f"[{sentinel}]" in text:
-            sentinel += "_"
-        parser = _make_parser()
-        parser.read_string(f"[{sentinel}]\n{text}")
-        defaults = parser.defaults()
-        other_sections = [s for s in parser.sections() if s != sentinel]
-        if not other_sections and not defaults:
-            return dict(parser.items(sentinel))
-        data: dict[str, Any] = {}
-        if defaults:
-            data[parser.default_section] = dict(defaults)
-        data.update({
-            k: v for k, v in parser.items(sentinel) if k not in defaults or defaults[k] != v
-        })
-        for section in other_sections:
-            data[section] = dict(parser.items(section))
-        return data
+        if flat_format == ".env":
+            return _parse_env(text)
+        if flat_format == ".properties":  # the last one of several equal keys counts
+            kwargs |= {"comment_prefixes": ("#", ";", "!"), "strict": False}
+        parser = configparser.ConfigParser(allow_unnamed_section=True, **kwargs)
+        if flat_format == ".properties":
+            parser.optionxform = str  # ty: ignore[invalid-assignment]
+        parser.read_string(text)
+        inherited = parser.defaults()
+        items = parser.items(configparser.UNNAMED_SECTION)
+        top_level = {key: value for key, value in items if inherited.get(key) != value}
+        parser.remove_section(configparser.UNNAMED_SECTION)
 
-    data = {section: dict(parser.items(section)) for section in parser.sections()}
+    sections: dict[str, Any] = {}
     if defaults := parser.defaults():  # `items` also applies them to each section
-        data = {parser.default_section: dict(defaults)} | data
+        sections[parser.default_section] = dict(defaults)
+    sections |= {section: dict(parser.items(section)) for section in parser.sections()}
+    if ambiguous := top_level.keys() & sections.keys():
+        msg = f"{min(ambiguous)!r} is both a key and a section"
+        raise configparser.Error(msg)
+    return top_level | sections
+
+
+_ENV_ASSIGNMENT = re.compile(r"(?:export\s+)?([^\s=#'\"]+)\s*=\s*(.*)")
+_ENV_QUOTED = {"'": re.compile(r"([^']*+)'"), '"': re.compile(r'((?:[^"\\]|\\.)*+)"')}
+_ENV_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
+
+
+def _parse_env(text: str) -> dict[str, str]:
+    r"""Parse the usual syntax of `.env` files, where the last one of several equal names counts.
+
+    That is `NAME=value`, with an optional `export` and comments. Values in quotes can have
+    several lines, and escapes like `\n` if they are double quotes. `$NAME` is not replaced.
+    """
+    data: dict[str, str] = {}
+    lines = iter(enumerate(text.split("\n"), start=1))
+    for number, line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if (match := _ENV_ASSIGNMENT.fullmatch(line.strip())) is None:
+            msg = f"line {number} is not an assignment"
+            raise configparser.Error(msg)
+        name, value = match.groups()
+        if value.startswith(("'", '"')):
+            quote, last, parts = value[0], value[1:], []
+            while (closed := _ENV_QUOTED[quote].match(last)) is None:
+                parts.append(last)
+                if (following := next(lines, None)) is None:
+                    msg = f"the quote in line {number} is not closed"
+                    raise configparser.Error(msg)
+                last = following[1]
+            if not re.match(r"\s*(#|$)", last[closed.end() :]):
+                msg = f"unexpected text after the quotes which start in line {number}"
+                raise configparser.Error(msg)
+            value = "\n".join([*parts, closed[1]])
+            if quote == '"':
+                value = re.sub(r"\\(.)", lambda m: _ENV_ESCAPES.get(m[1], m[1]), value)
+        else:
+            value = re.split(r"(?:^|\s)#", value, maxsplit=1)[0].rstrip()
+        data[name] = value
     return data
 
 
@@ -425,14 +459,9 @@ def load_file[T](
 
     try:
         text = path_obj.read_text(encoding="utf-8-sig")  # tolerate a BOM (Windows editors)
-        load_kwargs: dict[str, Any] = {}
         if mode == "json" and ext == ".jsonc":
             text = _strip_jsonc(text)
-        elif mode == "ini":
-            if ext == ".env":
-                load_kwargs = {"preserve_case": True, "delimiters": ("=",)}
-            elif ext == ".properties":
-                load_kwargs = {"preserve_case": True, "comment_prefixes": ("#", ";", "!")}
+        load_kwargs: dict[str, Any] = {"flat_format": ext} if mode == "ini" else {}
         data = load(text, mode, resolve_env_vars=resolve_env_vars, **load_kwargs)
         if resolve_inherit or inherit_from:
             data = _resolve_inherit(
