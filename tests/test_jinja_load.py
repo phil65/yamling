@@ -419,3 +419,54 @@ def test_resolve_dict_keys_tuple_key(basic_jinja_env: minijinja.Environment) -> 
         jinja_env=basic_jinja_env,
     )
     assert render_keys == {("dynamic_key", 1): "{{ name }}"}
+
+
+def test_resolve_strings_keeps_methods_of_a_custom_loader(
+    basic_jinja_env: minijinja.Environment,
+) -> None:
+    """A loader which overrides ``construct_mapping`` still does so with templates."""
+
+    class UniqueKeyLoader(yaml.SafeLoader):
+        def construct_mapping(self, node: yaml.Node, deep: bool = False) -> dict[object, object]:
+            keys = [
+                self.construct_object(key, deep=True)
+                for key, _ in node.value
+                if key.tag != "tag:yaml.org,2002:merge"
+            ]
+            if len(keys) != len(set(keys)):
+                raise yaml.constructor.ConstructorError(None, None, "duplicate", node.start_mark)
+            return super().construct_mapping(node, deep)
+
+    def load(text: str, *, resolve_dict_keys: bool = False) -> object:
+        return load_yaml(
+            text,
+            mode=UniqueKeyLoader,
+            resolve_strings=True,
+            resolve_dict_keys=resolve_dict_keys,
+            jinja_env=basic_jinja_env,
+        )
+
+    with pytest.raises(YAMLError, match="duplicate"):
+        load("a: 1\na: 2")
+    # not the same key as long as keys are not rendered
+    text = "'{{ missing1 }}': '{{ name }}'\n'{{ missing2 }}': 2"
+    assert load(text) == {"{{ missing1 }}": "John", "{{ missing2 }}": 2}
+    with pytest.raises(YAMLError, match="duplicate"):
+        load(text, resolve_dict_keys=True)
+    text = "x: &x {a: 1, '{{ key }}': 1}\ny: {<<: *x, a: 2}"
+    merged = {"a": 2, "dynamic_key": 1}
+    assert load(text, resolve_dict_keys=True) == {"x": {**merged, "a": 1}, "y": merged}
+
+
+def test_exceptions_of_template_functions_are_raised() -> None:
+    """The template text must not end up as the value (or key) if a function fails."""
+
+    def fail() -> None:
+        msg = "store is down"
+        raise ValueError(msg)
+
+    env = minijinja.Environment()
+    env.add_global("get_secret", fail)
+    for text in ("password: '{{ get_secret() }}'", "'{{ get_secret() }}': 1"):
+        with pytest.raises(ValueError, match="store is down"):
+            load_yaml(text, resolve_strings=True, resolve_dict_keys=True, jinja_env=env)

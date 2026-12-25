@@ -1,6 +1,5 @@
 """YAML handling utilities with enhanced loading and dumping capabilities."""
 
-import collections.abc
 import dataclasses
 import functools
 import logging
@@ -102,102 +101,68 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
 def get_jinja_constructor(
     env: minijinja.Environment | None,
     resolve_strings: bool = True,
-    resolve_dict_keys: bool = False,
 ) -> Callable[[yaml.Loader, yaml.Node], Any]:
     """Create a constructor that resolves strings using a MiniJinja environment.
 
     Args:
         env: MiniJinja environment to use for template resolution
-        resolve_strings: Whether to resolve string values
-        resolve_dict_keys: Whether to resolve dictionary keys
+        resolve_strings: Whether to resolve the strings
 
     Returns:
         Constructor function for YAML loader
     """
-    if env is None:
+    if env is None or not resolve_strings:
         return construct_scalar
 
-    import minijinja
-
-    jinja_env = env
-
-    def construct_jinja_str(loader: yaml.Loader, node: yaml.Node) -> Any:  # noqa: PLR0911
-        try:
-            in_key = getattr(loader, "_in_mapping_key", 0) > 0
-            should_render = resolve_dict_keys if in_key else resolve_strings
-
-            match node:
-                case yaml.ScalarNode():
-                    scalar_val = loader.construct_scalar(node)
-                    if should_render and isinstance(scalar_val, str):
-                        return jinja_env.render_str(scalar_val)
-                    return scalar_val
-
-                case yaml.MappingNode():
-                    map_val = loader.construct_mapping(node)
-                    if resolve_dict_keys:
-                        return {
-                            (jinja_env.render_str(k) if isinstance(k, str) else k): v
-                            for k, v in map_val.items()
-                        }
-                    return map_val
-
-                case yaml.SequenceNode():
-                    return loader.construct_sequence(node)
-
-                case _:
-                    return construct_scalar(loader, node)
-
-        except minijinja.TemplateError:  # Handle MiniJinja errors separately
-            raise  # Re-raise MiniJinja errors
-        except Exception:  # Handle other exceptions
-            logger.exception("Error in MiniJinja constructor")
-            return construct_scalar(loader, node)
+    def construct_jinja_str(loader: yaml.Loader, node: yaml.Node) -> Any:
+        value = construct_scalar(loader, node)
+        return env.render_str(value) if isinstance(value, str) else value
 
     return construct_jinja_str
 
 
-def _attach_jinja_mapping_constructor(
-    loader_cls: typedefs.LoaderType,
-    env: minijinja.Environment,
-    *,
-    resolve_dict_keys: bool,
-) -> None:
-    """Override ``construct_mapping`` so mapping keys follow ``resolve_dict_keys``."""
+# The tag of strings in mapping keys, so that they can be constructed differently from values
+_KEY_TAG = "tag:configz,mapping-key"
 
-    def construct_mapping(self: Any, node: yaml.Node, deep: bool = False) -> dict[Any, Any]:
-        if not isinstance(node, yaml.MappingNode):
-            node_id = getattr(node, "id", type(node).__name__)
-            raise yaml.constructor.ConstructorError(
-                None,
-                None,
-                f"expected a mapping node, but found {node_id}",
-                node.start_mark,
+
+def _mark_key(node: yaml.Node) -> yaml.Node:
+    """Return the node of a mapping key with its strings tagged as such.
+
+    The node itself stays as it is: an alias can use it as a value.
+    """
+    match node:
+        case yaml.ScalarNode(tag="tag:yaml.org,2002:str"):
+            return yaml.ScalarNode(
+                _KEY_TAG, node.value, node.start_mark, node.end_mark, style=node.style
             )
-        if hasattr(self, "flatten_mapping"):
-            self.flatten_mapping(node)
-        mapping: dict[Any, Any] = {}
-        for key_node, value_node in node.value:
-            if isinstance(key_node, yaml.ScalarNode) and key_node.tag == "tag:yaml.org,2002:str":
-                raw_key = self.construct_scalar(key_node)
-                key: Any = env.render_str(raw_key) if resolve_dict_keys else raw_key
-            else:
-                self._in_mapping_key = getattr(self, "_in_mapping_key", 0) + 1
-                try:
-                    key = self.construct_object(key_node, deep=deep)
-                finally:
-                    self._in_mapping_key -= 1
-            if not isinstance(key, collections.abc.Hashable):
-                raise yaml.constructor.ConstructorError(
-                    "while constructing a mapping",
-                    node.start_mark,
-                    "found unhashable key",
-                    key_node.start_mark,
-                )
-            mapping[key] = self.construct_object(value_node, deep=deep)
-        return mapping
+        case yaml.SequenceNode():  # e.g. a tuple
+            items = [_mark_key(item) for item in node.value]
+            return yaml.SequenceNode(
+                node.tag, items, node.start_mark, node.end_mark, flow_style=node.flow_style
+            )
+        case _:
+            return node
 
-    loader_cls.construct_mapping = construct_mapping  # ty: ignore[invalid-assignment]
+
+def _mark_mapping_keys(loader_cls: typedefs.LoaderType) -> None:
+    """Make a loader tag the strings in mapping keys, on top of what its own methods do."""
+
+    def wrap(method: Callable[..., Any], mark_after: bool) -> Callable[..., Any]:
+        @functools.wraps(method)
+        def wrapped(self: Any, node: yaml.Node, *args: Any, **kwargs: Any) -> Any:
+            if not mark_after and isinstance(node, yaml.MappingNode):
+                node.value = [(_mark_key(key), value) for key, value in node.value]
+            result = method(self, node, *args, **kwargs)
+            if mark_after:
+                node.value = [(_mark_key(key), value) for key, value in node.value]
+            return result
+
+        return wrapped
+
+    # `flatten_mapping` replaces a `<<` key with the pairs of the mappings it refers to
+    for name, mark_after in (("construct_mapping", False), ("flatten_mapping", True)):
+        if method := getattr(loader_cls, name, None):
+            setattr(loader_cls, name, wrap(method, mark_after))
 
 
 _WINDOWS_ABSOLUTE = re.compile(r"^[A-Za-z]:[\\/]")
@@ -326,15 +291,12 @@ def get_loader(
         loader_cls.add_constructor("!ENV", get_env_constructor)
 
     if (resolve_dict_keys or resolve_strings) and jinja_env is not None:
-        j_ctor = get_jinja_constructor(
-            jinja_env,
-            resolve_strings=resolve_strings,
-            resolve_dict_keys=resolve_dict_keys,
-        )
-        loader_cls.add_constructor("tag:yaml.org,2002:str", j_ctor)
-        _attach_jinja_mapping_constructor(
-            loader_cls, jinja_env, resolve_dict_keys=resolve_dict_keys
-        )
+        for tag, resolve in (
+            ("tag:yaml.org,2002:str", resolve_strings),
+            (_KEY_TAG, resolve_dict_keys),
+        ):
+            loader_cls.add_constructor(tag, get_jinja_constructor(jinja_env, resolve))
+        _mark_mapping_keys(loader_cls)
 
     return loader_cls
 
