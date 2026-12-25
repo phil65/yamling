@@ -57,6 +57,13 @@ class YAMLError(yaml.YAMLError):
         self._render_with_rich(console)
         return string_io.getvalue()
 
+    def _location(self, mark: yaml.Mark) -> str:
+        """Path, line and column of a mark. The path is that of an included file, if it is there."""
+        # Otherwise the name is a stream's or a placeholder such as "<unicode string>"
+        included = isinstance(mark.name, str) and not mark.name.startswith("<")
+        path = mark.name if included else UPath(self.doc_path or "<string>").resolve()
+        return f"{path}:{mark.line + 1}:{mark.column + 1}"
+
     def _render_with_rich(self, console: Console) -> None:
         """Render error using rich formatting."""
         if not (
@@ -73,6 +80,7 @@ class YAMLError(yaml.YAMLError):
                 context_mark.line + 1,
                 context_mark.column + 1,
                 context_mark.get_snippet(),
+                self._location(context_mark),
             )
 
         if problem_mark := getattr(self.original_error, "problem_mark", None):
@@ -82,6 +90,7 @@ class YAMLError(yaml.YAMLError):
                 problem_mark.line + 1,
                 problem_mark.column + 1,
                 problem_mark.get_snippet(),
+                self._location(problem_mark),
             )
 
     def _render_simple(self, console: Console) -> None:
@@ -107,6 +116,7 @@ class YAMLError(yaml.YAMLError):
         line_number: int,
         column_number: int,
         snippet: str | None,
+        location: str,
     ) -> None:
         """Render error with line and column markers."""
         from rich.text import Text
@@ -117,12 +127,7 @@ class YAMLError(yaml.YAMLError):
 
         console.print()
         console.print(
-            Text("  ")
-            + Text("-->", style=arrow_color)
-            + Text(
-                f" {UPath(self.doc_path or '<string>').resolve()}:{line_number}:{column_number}",
-                style="white",
-            )
+            Text("  ") + Text("-->", style=arrow_color) + Text(f" {location}", style="white")
         )
 
         if snippet:
@@ -205,11 +210,11 @@ class YAMLError(yaml.YAMLError):
         lines.append(f"\n❌ YAML Error{path_str}:")
 
         if problem_mark := getattr(self.original_error, "problem_mark", None):
-            lines.append(f"  Line {problem_mark.line + 1}, Column {problem_mark.column + 1}")
+            lines.append(f"  {self._location(problem_mark)}")
             if problem := getattr(self.original_error, "problem", None):
                 lines.append(f"  {problem}")
         elif context_mark := getattr(self.original_error, "context_mark", None):
-            lines.append(f"  Line {context_mark.line + 1}, Column {context_mark.column + 1}")
+            lines.append(f"  {self._location(context_mark)}")
             if context := getattr(self.original_error, "context", None):
                 lines.append(f"  {context}")
         else:

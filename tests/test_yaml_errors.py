@@ -1,6 +1,7 @@
 """Tests for the location of YAML errors."""
 
 import re
+import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -39,3 +40,17 @@ def test_errors_keep_their_location(tmp_path: Path):
             # Long paths are wrapped, in the middle of a word if need be.
             text = re.sub(r"\x1b\[\d+m|\n", "", error.format())
             assert "bad.yaml:3:1" in text
+
+
+def test_errors_in_included_files_name_that_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "part.yaml").write_text("a: 1\nb: [1, 2\n")
+    main = tmp_path / "main.yaml"
+    main.write_text("x: !include part.yaml\n")
+    with pytest.raises(configz.YAMLError) as exc_info:
+        configz.load_yaml_file(main, include_base_path=tmp_path)
+    with_rich = exc_info.value.format()
+    monkeypatch.setitem(sys.modules, "rich.console", None)
+    for text in (with_rich, exc_info.value.format()):
+        text = re.sub(r"\x1b\[\d+m|\n", "", text)
+        assert "part.yaml:3:1" in text
+        assert "main.yaml:3" not in text
