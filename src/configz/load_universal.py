@@ -29,7 +29,8 @@ def _resolve_inherit(
 
     Args:
         data: The loaded YAML data
-        base_dir: Directory to resolve inherited paths from
+        base_dir: Directory to resolve inherited paths from. Without it, the INHERIT directive
+                  is ignored and `inherit_from` is relative to the working directory.
         mode: YAML loader mode or YAML loader class
         inherit_from: Additional paths to inherit from. These form the base layer,
                       meaning explicit INHERIT directives in the file take precedence.
@@ -38,10 +39,15 @@ def _resolve_inherit(
     Returns:
         Merged configuration data
     """
-    if not isinstance(data, dict) or base_dir is None:
+    if data is None and inherit_from:  # an empty document
+        data = {}
+    if not isinstance(data, dict) or (base_dir is None and not inherit_from):
         return data
 
-    parent_path = data.pop("INHERIT", None)
+    if base_dir is None:
+        parent_path, base_dir = None, "."
+    else:
+        parent_path = data.pop("INHERIT", None)
 
     # Build combined inheritance chain: inherit_from is base, INHERIT has priority
     file_paths: list[str] = []
@@ -74,7 +80,8 @@ def _resolve_inherit(
         parent_data = load_file(
             parent_cfg, mode=mode, resolve_inherit=True, resolve_env_vars=resolve_env_vars
         )
-        data = context.merge(data, parent_data)
+        if parent_data is not None:  # an empty file
+            data = context.merge(data, parent_data)
 
     return data
 
@@ -149,7 +156,8 @@ def load[T](
         verify_type: Type to verify and cast the output to (supports TypedDict)
         resolve_inherit: Whether to resolve inheritance in the loaded data
         resolve_env_vars: Whether to resolve {env:VAR_NAME} or {env:VAR_NAME:default} patterns
-        inherit_from: Additional paths to inherit from. These form the base layer,
+        inherit_from: Additional paths to inherit from, relative to the `resolve_inherit`
+                      directory, or else to the working directory. These form the base layer,
                       meaning explicit INHERIT directives in the file take precedence.
         **kwargs: Additional keyword arguments passed to the underlying load functions
 
