@@ -5,7 +5,7 @@ import re
 from typing import Any
 
 from configz.json_tools.base import JsonDumpError, JsonLoadError, JsonProviderBase
-from configz.json_tools.utils import handle_datetimes, prepare_numpy_arrays
+from configz.json_tools.utils import prepare_json_data, prepare_numpy_arrays
 
 
 def _extract_msgspec_error_info(exc: Exception, source: str) -> tuple[str, int | None, int | None]:
@@ -69,12 +69,10 @@ class MsgSpecProvider(JsonProviderBase):
         import msgspec.json
 
         try:
-            # Handle datetime objects first
-            data = handle_datetimes(data, naive_utc)
-
-            # Then process numpy arrays if requested
             if serialize_numpy:
                 data = prepare_numpy_arrays(data)
+
+            data = prepare_json_data(data, naive_utc=naive_utc)
             result = msgspec.json.encode(data, order="sorted" if sort_keys else None)
             if indent:
                 return msgspec.json.format(result, indent=2).decode()

@@ -6,7 +6,7 @@ from typing import Any
 
 from configz.json_tools.base import JsonDumpError, JsonLoadError, JsonProviderBase
 from configz.json_tools.stdlib_provider.provider import StdLibProvider
-from configz.json_tools.utils import handle_datetimes, prepare_numpy_arrays
+from configz.json_tools.utils import prepare_json_data, prepare_numpy_arrays
 
 
 logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ class PydanticProvider(JsonProviderBase):
                     source_content = data
                 case bytes():
                     source_content = data.decode(errors="replace")
-            return from_json(data)
+            return from_json(data, allow_inf_nan=False)
         except Exception as exc:
             msg, line, column = _extract_pydantic_error_info(exc)
             raise JsonLoadError(
@@ -82,12 +82,11 @@ class PydanticProvider(JsonProviderBase):
                 sort_keys=sort_keys,
             )
         try:
-            # Handle datetime objects first
-            data = handle_datetimes(data, naive_utc)
-
-            # Then process numpy arrays if requested
+            # Process numpy arrays first so numpy floats/ints are validated consistently
             if serialize_numpy:
                 data = prepare_numpy_arrays(data)
+
+            data = prepare_json_data(data, naive_utc=naive_utc)
 
             return to_json(data, indent=2 if indent else None).decode()
         except Exception as exc:
