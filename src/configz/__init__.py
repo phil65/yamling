@@ -22,7 +22,7 @@ from configz.exceptions import DumpingError, ParsingError
 from configz.typedefs import SupportedFormats, FormatType, LoaderType
 
 from configz.yaml_tools.yaml_loaders import load_yaml, load_yaml_file, get_loader, YAMLInput
-from configz.yaml_tools.yaml_dumpers import dump_yaml
+from configz.yaml_tools.yaml_dumpers import dump_yaml, dump_yaml_file
 from configz.yaml_tools.yamlparser import YAMLParser
 from configz.yaml_tools.yaml_errors import YAMLError
 
@@ -50,6 +50,7 @@ __all__ = [
     "dump_json",
     "dump_toml",
     "dump_yaml",
+    "dump_yaml_file",
     "get_loader",
     "load",
     "load_file",
