@@ -245,3 +245,10 @@ def test_inheritance_uses_parent_file_format(tmp_path: Path) -> None:
     result = load_file(tmp_path / "child.yaml")
 
     assert result == {"name": "base", "parent": {"name": "base"}, "child": True}
+
+
+def test_inheritance_from_env_file(tmp_path: Path) -> None:
+    """A file called just `.env` has no suffix, but a format."""
+    (tmp_path / ".env").write_text("NAME='a b'\n")
+    (tmp_path / "child.toml").write_text("INHERIT = '.env'\nchild = true\n")
+    assert load_file(tmp_path / "child.toml") == {"NAME": "a b", "child": True}

@@ -1,10 +1,17 @@
+import dataclasses
+import datetime as dt
+import enum
 import json
+import pathlib
 import tomllib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+import uuid
 
+import pydantic
 import pytest
 import yaml
 
+from configz import load
 from configz.dump_universal import dump, dump_file
 from configz.exceptions import DumpingError
 
@@ -138,6 +145,68 @@ def test_dump_file_explicit_format(temp_file: Path):
     dump_file(SAMPLE_DICT, file_path, mode="json")
     content = file_path.read_text("utf-8")
     assert json.loads(content) == SAMPLE_DICT
+
+
+class Color(enum.Enum):
+    RED = "r"
+
+
+class Inner(pydantic.BaseModel):
+    color: Color = Color.RED
+    path: pathlib.PurePath = pathlib.PurePosixPath("a/b")
+
+
+@dataclasses.dataclass
+class Outer:
+    inner: Inner
+    uid: uuid.UUID
+    names: set[str]
+    by_color: dict[Color, int]
+    day: dt.date
+
+
+OUTER = Outer(Inner(), uuid.UUID(int=1), set("cba"), {Color.RED: 1}, dt.date(2024, 1, 2))
+PLAIN_OUTER = {
+    "inner": {"color": "r", "path": "a/b"},
+    "uid": "00000000-0000-0000-0000-000000000001",
+    "names": ["a", "b", "c"],
+    "by_color": {"r": 1},
+    "day": dt.date(2024, 1, 2),
+}
+
+
+@pytest.mark.parametrize("data", [OUTER, {"x": [OUTER]}])
+def test_dump_toml_of_common_types(data: Any):
+    expected = PLAIN_OUTER if data is OUTER else {"x": [PLAIN_OUTER]}
+    assert tomllib.loads(dump(data, "toml")) == expected
+
+
+def test_dump_toml_none():
+    data = {"a": None, "b": [{"c": None, "d": 1}]}
+    with pytest.raises(DumpingError, match=r"^a is None.*skip_none"):
+        dump(data, "toml")
+    with pytest.raises(DumpingError, match=r"^b\[0\]\.c is None"):
+        dump({"b": data["b"]}, "toml")
+    assert tomllib.loads(dump(data, "toml", skip_none=True)) == {"b": [{"d": 1}]}
+    with pytest.raises(DumpingError, match=r"^a\[1\] is None"):  # not a key
+        dump({"a": [1, None]}, "toml", skip_none=True)
+
+
+def test_dump_toml_does_not_mask_secrets():
+    with pytest.raises(DumpingError, match="SecretStr"):
+        dump({"a": pydantic.SecretStr("x")}, "toml")
+
+
+def test_dump_ini_values():
+    data = {"s": {"color": Color.RED, "none": None}}
+    assert load(dump(data, "ini"), "ini") == {"s": {"color": "r", "none": "None"}}
+    assert load(dump(data, "ini", skip_none=True), "ini") == {"s": {"color": "r"}}
+
+
+def test_dump_toon_enum():
+    pytest.importorskip("toon")
+    assert "color: r" in dump({"a": Inner()}, "toon")
+    assert "color: null" in dump({"a": {"color": None}}, "toon")
 
 
 def test_dump_file_permission_error(tmp_path: Path):

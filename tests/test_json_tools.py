@@ -220,6 +220,13 @@ def test_dump_json_circular_data() -> None:
         dump_json(data, backend="orjson")
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_load_json_with_byte_order_mark(backend: Any) -> None:
+    content = '{"a": 1}'.encode("utf-8-sig")
+    for data in (content, content.decode(), io.BytesIO(content), io.StringIO(content.decode())):
+        assert load_json(data, backend=backend) == {"a": 1}
+
+
 @pytest.mark.parametrize(
     ("text", "line", "column"),
     [

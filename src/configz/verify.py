@@ -1,8 +1,15 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args, get_origin, is_typeddict
 
 
 if TYPE_CHECKING:
     from typing import TypedDict
+
+
+def _has_typed_dict(type_hint: Any) -> bool:
+    """Whether a type is a TypedDict or has one as argument, such as `list[Item]`."""
+    if is_typeddict(get_origin(type_hint) or type_hint):
+        return True
+    return any(_has_typed_dict(arg) for arg in get_args(type_hint))
 
 
 def verify_type[T](data: Any, type_hint: type[T]) -> T:
@@ -10,7 +17,8 @@ def verify_type[T](data: Any, type_hint: type[T]) -> T:
 
     Args:
         data: Data to verify
-        type_hint: Type to verify against (including TypedDict)
+        type_hint: Type to verify against (including TypedDict). Keys that a TypedDict
+                   doesn't have are kept.
 
     Returns:
         The validated data
@@ -28,10 +36,18 @@ def verify_type[T](data: Any, type_hint: type[T]) -> T:
     try:
         from pydantic import ConfigDict, PydanticSchemaGenerationError, TypeAdapter
 
+        config = ConfigDict()
+        hint: Any = type_hint
+        if _has_typed_dict(type_hint):
+            config = ConfigDict(extra="allow")
+            # pydantic refuses options for a TypedDict itself, but not for an alias of it
+            type Alias = type_hint  # ty: ignore[invalid-type-form]
+            hint = Alias
         try:
-            adapter = TypeAdapter(type_hint)
+            adapter = TypeAdapter(hint, config=config or None)
         except PydanticSchemaGenerationError:  # plain classes: only check the instance
-            adapter = TypeAdapter(type_hint, config=ConfigDict(arbitrary_types_allowed=True))
+            config["arbitrary_types_allowed"] = True
+            adapter = TypeAdapter(hint, config=config)
         return adapter.validate_python(data)
     except Exception as e:
         msg = f"Data doesn't match type {type_hint.__name__}: {e}"

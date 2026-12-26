@@ -45,10 +45,17 @@ class SupportsRead(Protocol[_T_co]):
 YAMLInput = str | bytes | SupportsRead[str] | SupportsRead[bytes]
 
 
-def _construct_plain(loader: yaml.Loader, value: str) -> Any:
-    """Construct the value which an unquoted scalar with the given text has."""
+# Python can refuse the text of these scalars, e.g. the date 2024-02-30
+_VALUE_TAGS = {f"tag:yaml.org,2002:{name}" for name in ("int", "float", "timestamp")}
+
+
+def _construct_plain(loader: yaml.Loader, node: yaml.Node, value: str) -> Any:
+    """Construct the value which an unquoted scalar with the given text has in place of a node."""
     tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
-    return loader.construct_object(yaml.nodes.ScalarNode(tag, value))
+    if value in {"=", "<<", "*", "&", "!"}:  # have tags of their own, but aren't values
+        tag = "tag:yaml.org,2002:str"
+    plain = yaml.nodes.ScalarNode(tag, value, node.start_mark, node.end_mark)
+    return loader.construct_object(plain)
 
 
 def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
@@ -74,7 +81,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
             if var_name.startswith("${") and var_name.endswith("}"):
                 var_name, separator, fallback = var_name[2:-1].partition(":")
                 if separator:
-                    default = _construct_plain(loader, fallback)
+                    default = _construct_plain(loader, node, fallback)
             env_vars = [var_name]
 
         case yaml.nodes.SequenceNode():
@@ -94,7 +101,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
 
     for var in env_vars:
         if var in os.environ:
-            return _construct_plain(loader, os.environ[var])
+            return _construct_plain(loader, node, os.environ[var])
 
     return default
 
@@ -221,9 +228,14 @@ def _include_constructor_class() -> type[yaml_include.Constructor]:
                         return dataclasses.replace(self, base_dir=None).load(loader_type, data)
                     joined = _join_url_base(base_str, data.urlpath)
                     if WILDCARDS_PATTERN.match(urlsplit(joined).path):
-                        return dataclasses.replace(self, base_dir=None).load(
-                            loader_type, dataclasses.replace(data, urlpath=joined)
-                        )
+                        items: list[Any] = []
+                        for path in self.fs.glob(joined):  # not a new filesystem without options
+                            with self.fs.open(
+                                path, *data.sequence_params, **data.mapping_params
+                            ) as of_:
+                                item = load_open_file(of_, loader_type, path, self.custom_loader)
+                            items.extend(item) if data.flatten else items.append(item)
+                        return items
                     with self.fs.open(joined, *data.sequence_params, **data.mapping_params) as of_:
                         return load_open_file(of_, loader_type, joined, self.custom_loader)
             return super().load(loader_type, data)
@@ -318,6 +330,18 @@ def get_loader(
         Enhanced loader class
     """
     loader_cls = utils.create_subclass(base_loader_cls)
+
+    def construct_object(self: Any, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            return super(loader_cls, self).construct_object(  # ty: ignore[invalid-super-argument]
+                node, deep=deep
+            )
+        except (ValueError, OverflowError) as exc:
+            if node.tag not in _VALUE_TAGS:  # from a tag handler or a template function
+                raise
+            raise yaml.constructor.ConstructorError(None, None, str(exc), node.start_mark) from exc
+
+    loader_cls.construct_object = construct_object  # ty: ignore[invalid-assignment]
     if variables:
         var_ctor = variable.ConfigConstructor(variables)
         loader_cls.add_constructor("!var", var_ctor.construct_variable)
