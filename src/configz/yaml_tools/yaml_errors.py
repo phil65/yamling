@@ -61,7 +61,9 @@ class YAMLError(yaml.YAMLError):
         """Path, line and column of a mark. The path is that of an included file, if it is there."""
         # Otherwise the name is a stream's or a placeholder such as "<unicode string>"
         included = isinstance(mark.name, str) and not mark.name.startswith("<")
-        path = mark.name if included else UPath(self.doc_path or "<string>").resolve()
+        path = mark.name if included else "<string>"
+        if not included and self.doc_path:
+            path = UPath(self.doc_path).resolve()
         return f"{path}:{mark.line + 1}:{mark.column + 1}"
 
     def _render_with_rich(self, console: Console) -> None:
@@ -79,7 +81,7 @@ class YAMLError(yaml.YAMLError):
                 getattr(self.original_error, "context", str(self.original_error)),
                 context_mark.line + 1,
                 context_mark.column + 1,
-                context_mark.get_snippet(),
+                context_mark.buffer,
                 self._location(context_mark),
             )
 
@@ -89,7 +91,7 @@ class YAMLError(yaml.YAMLError):
                 getattr(self.original_error, "problem", str(self.original_error)),
                 problem_mark.line + 1,
                 problem_mark.column + 1,
-                problem_mark.get_snippet(),
+                problem_mark.buffer,
                 self._location(problem_mark),
             )
 
@@ -115,7 +117,7 @@ class YAMLError(yaml.YAMLError):
         cause: str,
         line_number: int,
         column_number: int,
-        snippet: str | None,
+        buffer: str | None,
         location: str,
     ) -> None:
         """Render error with line and column markers."""
@@ -130,15 +132,16 @@ class YAMLError(yaml.YAMLError):
             Text("  ") + Text("-->", style=arrow_color) + Text(f" {location}", style="white")
         )
 
-        if snippet:
-            lines = snippet.split("\n")
+        if buffer:
+            lines = buffer.removesuffix("\0").splitlines()
+            if line_number == len(lines) + 1:
+                lines.append("")
             start_line = max(1, line_number - self.context_lines)
             end_line = min(len(lines), line_number + self.context_lines)
             rjust = len(str(end_line))
 
-            for idx, line in enumerate(lines, start=start_line):
-                if idx > end_line:
-                    break
+            for idx in range(start_line, end_line + 1):
+                line = lines[idx - 1]
 
                 if idx == line_number:
                     prefix = Text()
