@@ -108,6 +108,8 @@ def test_load_invalid_yaml():
 def test_load_invalid_toml():
     with pytest.raises(ParsingError):
         load(INVALID_TOML, "toml")
+    with pytest.raises(ParsingError):  # more digits than Python converts
+        load("a = " + "1" * 5000, "toml")
 
 
 def test_load_invalid_json():
@@ -255,3 +257,142 @@ def test_load_file_with_byte_order_mark(tmp_path: Path, ext: str, body: str):
     path = tmp_path / f"config.{ext}"
     path.write_text(body, encoding="utf-8-sig")
     assert load_file(path) == load(body, ext)  # type: ignore[arg-type]
+
+
+def test_load_file_jsonc_with_comments_and_trailing_commas(tmp_path: Path) -> None:
+    content = """
+    // leading comment
+    {
+        "a": 1, // inline comment
+        /* multi-line
+           block comment */
+        "b": 2,
+        "url": "https://example.com//path/*not-a-comment*/",
+        "escaped": "quote \\" // still string",
+        "items": [1, 2, ],
+    }
+    """
+    path = tmp_path / "settings.jsonc"
+    path.write_text(content, encoding="utf-8")
+    assert load_file(path) == {
+        "a": 1,
+        "b": 2,
+        "url": "https://example.com//path/*not-a-comment*/",
+        "escaped": 'quote " // still string',
+        "items": [1, 2],
+    }
+
+    bad = tmp_path / "bad.jsonc"
+    bad.write_text('{"a": /* unterminated', encoding="utf-8")
+    with pytest.raises(ParsingError):
+        load_file(bad)
+
+    strict_json = tmp_path / "strict.json"
+    strict_json.write_text('{"a": 1, // comment\n"b": 2}', encoding="utf-8")
+    with pytest.raises(ParsingError):
+        load_file(strict_json)
+
+
+def test_load_file_sectionless_env_properties_conf(tmp_path: Path) -> None:
+    env_file = tmp_path / "app.env"
+    env_file.write_text("# comment\nA=1\nB=2\nURL=https://example.com:8080/x\n", encoding="utf-8")
+    assert load_file(env_file) == {"A": "1", "B": "2", "URL": "https://example.com:8080/x"}
+
+    sectioned_env = tmp_path / "sectioned.env"
+    sectioned_env.write_text("[section1]\nkey1 = value1\n", encoding="utf-8")
+    assert load_file(sectioned_env) == {"section1": {"key1": "value1"}}
+
+    props_file = tmp_path / "app.properties"
+    props_file.write_text(
+        "! bang comment\n# hash comment\napp.Name=MyApp\napp.port: 8080\n",
+        encoding="utf-8",
+    )
+    assert load_file(props_file) == {"app.Name": "MyApp", "app.port": "8080"}
+
+    conf_file = tmp_path / "app.conf"
+    conf_file.write_text("host = localhost\nport = 8080\n", encoding="utf-8")
+    assert load_file(conf_file) == {"host": "localhost", "port": "8080"}
+
+    mixed_conf = tmp_path / "mixed.conf"
+    mixed_conf.write_text("global_key = 1\n[sec]\nk = v\n", encoding="utf-8")
+    assert load_file(mixed_conf) == {"global_key": "1", "sec": {"k": "v"}}
+
+    invalid_env = tmp_path / "invalid.env"
+    invalid_env.write_text("not a valid assignment\n", encoding="utf-8")
+    with pytest.raises(ParsingError):
+        load_file(invalid_env)
+
+
+@pytest.mark.parametrize("ext", ["env", "properties", "conf"])
+def test_load_file_with_sections_is_the_same_for_all_extensions(tmp_path: Path, ext: str) -> None:
+    path = tmp_path / f"app.{ext}"
+    path.write_text("[Server]\nHost = x\nPort: 80\n", encoding="utf-8")
+    assert load_file(path) == {"Server": {"host": "x", "port": "80"}}
+
+
+def test_load_file_env_syntax(tmp_path: Path) -> None:
+    content = """\
+# comment
+export TOKEN=abc
+QUOTED="a b # c"  # comment
+SINGLE='it\\n'
+ESCAPED="say \\"hi\\"\\n"
+INLINE=1 # comment
+HASH=a#b
+EMPTY=
+NOTHING= # comment
+JSON={"a": 1}
+  INDENTED=1
+KEY="-----BEGIN
+abc=
+-----END"
+TOKEN=last
+"""
+    path = tmp_path / ".env.env"
+    path.write_text(content, encoding="utf-8")
+    assert load_file(path) == {
+        "TOKEN": "last",
+        "QUOTED": "a b # c",
+        "SINGLE": "it\\n",
+        "ESCAPED": 'say "hi"\n',
+        "INLINE": "1",
+        "HASH": "a#b",
+        "EMPTY": "",
+        "NOTHING": "",
+        "JSON": '{"a": 1}',
+        "INDENTED": "1",
+        "KEY": "-----BEGIN\nabc=\n-----END",
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "message"),
+    [
+        ("a.env", "A=1\nB\n", "line 2 is not"),
+        ("a.env", "A=1\nB='x\nC=1\n", "line 2 is not closed"),
+        ("a.env", "A='x' y\n", "line 1"),
+        ("a.conf", "a=1\nnope\n", r"\[line +2\]"),
+        ("a.conf", "a=1\n[a]\nb=2\n", "both a key and a section"),
+    ],
+)
+def test_load_file_sectionless_errors(
+    tmp_path: Path, name: str, content: str, message: str
+) -> None:
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ParsingError, match=message):
+        load_file(path)
+
+
+def test_load_file_properties_last_key_counts(tmp_path: Path) -> None:
+    path = tmp_path / "a.properties"
+    path.write_text("a=1\na=2\n", encoding="utf-8")
+    assert load_file(path) == {"a": "2"}
+
+
+@pytest.mark.parametrize("content", ["/* " * 60_000, '"' + '\\"' * 60_000, "[1] /*/"])
+def test_load_file_jsonc_not_closed(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "a.jsonc"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ParsingError):  # and not after minutes
+        load_file(path)
