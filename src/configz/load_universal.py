@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, get_args, overload
 import upath
 from upathtools import to_upath
 
-from configz import consts, deepmerge, exceptions, typedefs, verify
+from configz import consts, deepmerge, exceptions, files, typedefs, verify
 
 
 if TYPE_CHECKING:
@@ -446,7 +446,7 @@ def load_file[T](
     path_obj = upath.UPath(p, **storage_options or {})
 
     # Determine format from extension if auto mode
-    ext = path_obj.suffix.lower()
+    ext = files.get_format_suffix(path_obj)
     if mode == "auto":
         detected_mode = consts.FORMAT_MAPPING.get(ext)
         if detected_mode is None:

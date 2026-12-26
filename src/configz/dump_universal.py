@@ -4,7 +4,7 @@ from io import StringIO
 import logging
 from typing import TYPE_CHECKING, Any, get_args
 
-from configz import consts, exceptions, typedefs
+from configz import consts, exceptions, files, typedefs
 
 
 if TYPE_CHECKING:
@@ -142,8 +142,7 @@ def dump_file(
 
     # Determine format from extension if auto mode
     if mode == "auto":
-        ext = path_obj.suffix.lower()
-        detected_mode = consts.FORMAT_MAPPING.get(ext)
+        detected_mode = consts.FORMAT_MAPPING.get(files.get_format_suffix(path_obj))
         if detected_mode is None:
             msg = f"Could not determine format from file extension: {path}"
             raise ValueError(msg)

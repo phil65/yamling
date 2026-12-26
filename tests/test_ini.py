@@ -1,10 +1,15 @@
 """Tests for the INI format."""
 
 import configparser
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from configz import DumpingError, ParsingError, dump, load
+from configz import DumpingError, ParsingError, dump, dump_file, load, load_file
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def test_percent_signs_are_literal() -> None:
@@ -31,3 +36,23 @@ def test_default_section() -> None:
     assert load(dump({"DEFAULT": {"x": "1"}}, "ini"), "ini") == {"DEFAULT": {"x": "1"}}
     data = load("[common]\nx = 1\n[a]\n", "ini", default_section="common")
     assert data == {"common": {"x": "1"}, "a": {"x": "1"}}
+
+
+@pytest.mark.parametrize("name", [".env", ".env.local", ".ENV", "prod.env"])
+@pytest.mark.parametrize("mode", ["auto", "ini"])
+def test_names_of_env_files(tmp_path: Path, name: str, mode: Any) -> None:
+    path = tmp_path / name
+    path.write_text("API_KEY=abc\nexport DB='x y'\n", encoding="utf-8")
+    assert load_file(path, mode=mode) == {"API_KEY": "abc", "DB": "x y"}
+    dump_file({"s": {"key": "value"}}, path, mode=mode, overwrite=True)
+    assert load_file(path, mode=mode) == {"s": {"key": "value"}}
+
+
+def test_known_suffix_after_env(tmp_path: Path) -> None:
+    path = tmp_path / ".env.yaml"
+    path.write_text("a: 1", encoding="utf-8")
+    assert load_file(path) == {"a": 1}
+    path = tmp_path / ".envrc"
+    path.write_text("a", encoding="utf-8")
+    with pytest.raises(ValueError, match="Could not determine format"):
+        load_file(path)
