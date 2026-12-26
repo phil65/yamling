@@ -1,5 +1,8 @@
+import errno
 import json
+import os
 from pathlib import Path
+import tempfile
 import tomllib
 
 import pytest
@@ -278,7 +281,6 @@ sys.exit(1)
 
 
 def test_overwrite_preserves_symlink_and_permissions(tmp_path: Path):
-    import os
     import stat
 
     if os.name == "nt":
@@ -295,25 +297,87 @@ def test_overwrite_preserves_symlink_and_permissions(tmp_path: Path):
     assert yaml.safe_load(target.read_text()) == SAMPLE_DICT
 
 
-@pytest.mark.parametrize("refused", ["temporary file", "replacing"])
+@pytest.mark.parametrize(
+    ("refused", "code"),
+    [("create", errno.EACCES), ("create", errno.EROFS), ("replace", errno.EBUSY)],
+)
 def test_overwrite_works_where_files_cannot_be_replaced(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: str, code: int
 ):
     """A folder without write access, and a file mounted on its own into a container."""
-    import tempfile
 
     def refuse(*args: object, **kwargs: object) -> None:
-        raise PermissionError if refused == "temporary file" else OSError("busy")
+        raise OSError(code, os.strerror(code))
 
     target = tmp_path / "config.yaml"
     target.write_text("original")
-    if refused == "temporary file":
+    if refused == "create":
         monkeypatch.setattr(tempfile, "NamedTemporaryFile", refuse)
     else:
         monkeypatch.setattr(Path, "replace", refuse)
     dump_file(SAMPLE_DICT, target, overwrite=True)
     assert yaml.safe_load(target.read_text()) == SAMPLE_DICT
     assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("refused", ["create", "replace"])
+def test_full_disk_preserves_existing_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: str
+):
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    target = tmp_path / "config.yaml"
+    target.write_text("original")
+    if refused == "create":
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", refuse)
+    else:
+        monkeypatch.setattr(Path, "replace", refuse)
+    with pytest.raises(DumpingError):
+        dump_file(SAMPLE_DICT, target, overwrite=True)
+    assert target.read_text() == "original"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file owners")
+@pytest.mark.parametrize("may_chown", [True, False])
+def test_overwrite_keeps_the_owner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, may_chown: bool
+):
+    """A file of someone else keeps its owner: handed over, or written in place."""
+    target = tmp_path / "config.yaml"
+    target.write_text("original")
+    inode = target.stat().st_ino
+    original_stat = Path.stat
+    chowned = []
+
+    def stat_of_other(self: Path, **kwargs: bool) -> os.stat_result:
+        result = original_stat(self, **kwargs)
+        if self != target:
+            return result
+        return os.stat_result([*result[:4], 12345, 12345, *result[6:10]])
+
+    def chown(path: Path, uid: int, gid: int) -> None:
+        if not may_chown:
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+        chowned.append((uid, gid))
+
+    monkeypatch.setattr(Path, "stat", stat_of_other)
+    monkeypatch.setattr(os, "chown", chown)
+    dump_file(SAMPLE_DICT, target, overwrite=True)
+    monkeypatch.undo()
+    assert yaml.safe_load(target.read_text()) == SAMPLE_DICT
+    assert chowned == ([(12345, 12345)] if may_chown else [])
+    assert (target.stat().st_ino == inode) is not may_chown
+
+
+def test_overwrite_keeps_hard_links(tmp_path: Path):
+    target = tmp_path / "config.yaml"
+    target.write_text("original")
+    link = tmp_path / "link.yaml"
+    link.hardlink_to(target)
+    dump_file(SAMPLE_DICT, target, overwrite=True)
+    assert yaml.safe_load(link.read_text()) == SAMPLE_DICT
 
 
 def test_toon_round_trip() -> None:
