@@ -33,14 +33,19 @@ def write_config(path: UPath, text: str) -> None:
     target = Path(path.path).resolve()
     if not os.access(target, os.W_OK):
         raise PermissionError(target)
-    mode = stat.S_IMODE(target.stat().st_mode)
-    temporary = None
     try:
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as stream:
-            temporary = Path(stream.name)
+        stream = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)  # noqa: SIM115
+    except PermissionError:  # The file may be changed, but its folder may not
+        target.write_bytes(data)
+        return
+    temporary = Path(stream.name)
+    try:
+        with stream:
             stream.write(data)
-        temporary.chmod(mode)
-        temporary.replace(target)
+        temporary.chmod(stat.S_IMODE(target.stat().st_mode))
+        try:
+            temporary.replace(target)
+        except OSError:  # Such as a file that is mounted on its own into a container
+            target.write_bytes(data)
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)

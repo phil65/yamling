@@ -297,3 +297,24 @@ def test_overwrite_preserves_symlink_and_permissions(tmp_path: Path):
     assert link.is_symlink()
     assert stat.S_IMODE(target.stat().st_mode) == mode
     assert yaml.safe_load(target.read_text()) == SAMPLE_DICT
+
+
+@pytest.mark.parametrize("refused", ["temporary file", "replacing"])
+def test_overwrite_works_where_files_cannot_be_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, refused: str
+):
+    """A folder without write access, and a file mounted on its own into a container."""
+    import tempfile
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise PermissionError if refused == "temporary file" else OSError("busy")
+
+    target = tmp_path / "config.yaml"
+    target.write_text("original")
+    if refused == "temporary file":
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", refuse)
+    else:
+        monkeypatch.setattr(Path, "replace", refuse)
+    dump_file(SAMPLE_DICT, target, overwrite=True)
+    assert yaml.safe_load(target.read_text()) == SAMPLE_DICT
+    assert list(tmp_path.iterdir()) == [target]
