@@ -273,3 +273,9 @@ def test_include_url_base_with_absolute_url_include(
     )
     constructor.load(yaml.SafeLoader, yaml_include.Data("https://other.example/x.yaml"))
     assert seen == [(None, "https://other.example/x.yaml")]
+
+
+def test_undefined_variable():
+    with pytest.raises(configz.YAMLError, match="undefined variable 'prot'"):
+        configz.load_yaml("port: !var prot", variables={"port": 1})
+    assert configz.load_yaml("port: !var port", variables={"port": None}) == {"port": None}
