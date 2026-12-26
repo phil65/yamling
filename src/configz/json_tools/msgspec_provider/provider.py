@@ -22,7 +22,7 @@ def _extract_msgspec_error_info(exc: Exception, source: str) -> tuple[str, int |
     if match:
         pos = int(match.group(1))
         # Convert byte position to line/column
-        lines = source[:pos].split("\n")
+        lines = source.encode()[:pos].decode(errors="ignore").split("\n")
         line = len(lines)
         column = len(lines[-1]) + 1
 

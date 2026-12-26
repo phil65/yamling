@@ -218,3 +218,16 @@ def test_dump_json_circular_data() -> None:
     data.append(data)
     with pytest.raises(JsonDumpError):
         dump_json(data, backend="orjson")
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "column"),
+    [
+        ('{"é": @}', 1, 7),
+        ('{"🎨": 1,\n"x": @}\n', 2, 6),
+    ],
+)
+def test_msgspec_error_position_after_multibyte_text(text: str, line: int, column: int) -> None:
+    with pytest.raises(JsonLoadError) as exc_info:
+        load_json(text, backend="msgspec")
+    assert (exc_info.value.line, exc_info.value.column) == (line, column)
