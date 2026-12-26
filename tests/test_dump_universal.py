@@ -240,3 +240,19 @@ def test_dump_json_naive_datetime_error_type(backend: str) -> None:
 def test_dump_json_indent_override():
     """An explicit indent kwarg must override the JSON default instead of clashing."""
     assert dump({"a": 1}, "json", indent=False) == '{"a":1}'
+
+
+def test_toon_round_trip() -> None:
+    from configz import load
+
+    assert load(dump(SAMPLE_DICT, "toon"), "toon") == SAMPLE_DICT
+
+
+def test_toon_non_dict() -> None:
+    with pytest.raises(DumpingError):
+        dump(SAMPLE_LIST, "toon")
+
+
+def test_toon_invalid_indent() -> None:
+    with pytest.raises(DumpingError):
+        dump(SAMPLE_DICT, "toon", options={"indent": 0})

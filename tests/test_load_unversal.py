@@ -255,3 +255,8 @@ def test_load_file_with_byte_order_mark(tmp_path: Path, ext: str, body: str):
     path = tmp_path / f"config.{ext}"
     path.write_text(body, encoding="utf-8-sig")
     assert load_file(path) == load(body, ext)  # type: ignore[arg-type]
+
+
+def test_invalid_toon_array_length() -> None:
+    with pytest.raises(ParsingError):
+        load("items[2]: one", "toon")
