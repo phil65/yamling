@@ -61,6 +61,8 @@ class PytomlppProvider(TomlProviderBase):
                 case str():
                     source_content = data
                     return pytomlpp.loads(data)
+        except OSError:
+            raise
         except Exception as exc:
             msg, line, column = _extract_pytomlpp_error_info(exc)
             raise TomlLoadError(

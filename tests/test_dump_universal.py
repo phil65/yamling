@@ -1,16 +1,12 @@
 import json
+from pathlib import Path
 import tomllib
-from typing import TYPE_CHECKING
 
 import pytest
 import yaml
 
 from configz.dump_universal import dump, dump_file
 from configz.exceptions import DumpingError
-
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 # Constants
@@ -318,3 +314,19 @@ def test_overwrite_works_where_files_cannot_be_replaced(
     dump_file(SAMPLE_DICT, target, overwrite=True)
     assert yaml.safe_load(target.read_text()) == SAMPLE_DICT
     assert list(tmp_path.iterdir()) == [target]
+
+
+def test_toon_round_trip() -> None:
+    from configz import load
+
+    assert load(dump(SAMPLE_DICT, "toon"), "toon") == SAMPLE_DICT
+
+
+def test_toon_non_dict() -> None:
+    with pytest.raises(DumpingError):
+        dump(SAMPLE_LIST, "toon")
+
+
+def test_toon_invalid_indent() -> None:
+    with pytest.raises(DumpingError):
+        dump(SAMPLE_DICT, "toon", options={"indent": 0})

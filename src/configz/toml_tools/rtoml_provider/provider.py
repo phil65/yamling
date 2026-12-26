@@ -55,11 +55,7 @@ class RtomlProvider(TomlProviderBase):
             source_content: str | None = None
             source_path: Path | UPath | None = None
             match data:
-                case Path():
-                    source_path = data
-                    source_content = data.read_text(encoding="utf-8")
-                    return rtoml.load(data)
-                case UPath():
+                case Path() | UPath():
                     source_path = data
                     source_content = data.read_text("utf-8")
                     return rtoml.loads(source_content)
@@ -74,6 +70,8 @@ class RtomlProvider(TomlProviderBase):
                 case str():
                     source_content = data
                     return rtoml.loads(data)
+        except OSError:
+            raise
         except Exception as exc:
             msg, line, column = _extract_rtoml_error_info(exc)
             raise TomlLoadError(

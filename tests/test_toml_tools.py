@@ -58,3 +58,9 @@ def test_dump_toml_names_the_missing_package(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setitem(sys.modules, "tomli_w", None)
     with pytest.raises(TomlDumpError, match=r"configz\[toml\]"):
         dump_toml({"a": 1}, backend="tomllib")
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_load_toml_missing_file(tmp_path: Path, backend: Any) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_toml(tmp_path / "missing.toml", backend=backend)
