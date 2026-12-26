@@ -62,18 +62,20 @@ remote_config = load_yaml_file("s3://bucket/config.yaml")
 configz supports three safety modes when loading YAML:
 
 ```python
-# Safe mode - most restrictive, recommended for untrusted input
-data = load_yaml(content, mode="safe")
+# Safe mode (default) - standard YAML types plus configz's own tags (!include, !ENV, !var)
+data = load_yaml(content)
 
-# Full mode - allows some additional types but restricts dangerous ones
+# Full mode - allows some additional Python types but restricts dangerous ones
 data = load_yaml(content, mode="full")
 
-# Unsafe mode - allows all YAML features (default)
+# Unsafe mode - allows all YAML features, including `!!python/...` tags
 data = load_yaml(content, mode="unsafe")
 ```
 
 > **Warning**
-> Always use "safe" mode when loading untrusted YAML content to prevent code execution vulnerabilities.
+> "unsafe" mode runs code from the document (`!!python/object/apply:os.system [...]`):
+> only use it for YAML you trust completely, such as `mkdocs.yml` files with
+> `!!python/name:` tags.
 
 ### File Inclusion
 

@@ -279,3 +279,13 @@ def test_undefined_variable():
     with pytest.raises(configz.YAMLError, match="undefined variable 'prot'"):
         configz.load_yaml("port: !var prot", variables={"port": 1})
     assert configz.load_yaml("port: !var port", variables={"port": None}) == {"port": None}
+
+
+def test_default_mode_runs_no_code() -> None:
+    """Python tags need an explicit mode="unsafe": the default must not execute anything."""
+    text = "x: !!python/object/apply:os.getpid []"
+    with pytest.raises(configz.YAMLError):
+        configz.load_yaml(text)
+    with pytest.raises(configz.ParsingError):
+        configz.load(text, "yaml")
+    assert configz.load_yaml(text, mode="unsafe") == {"x": os.getpid()}
