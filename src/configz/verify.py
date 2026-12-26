@@ -1,8 +1,15 @@
-from typing import TYPE_CHECKING, Any, is_typeddict
+from typing import TYPE_CHECKING, Any, get_args, get_origin, is_typeddict
 
 
 if TYPE_CHECKING:
     from typing import TypedDict
+
+
+def _has_typed_dict(type_hint: Any) -> bool:
+    """Whether a type is a TypedDict or has one as argument, such as `list[Item]`."""
+    if is_typeddict(get_origin(type_hint) or type_hint):
+        return True
+    return any(_has_typed_dict(arg) for arg in get_args(type_hint))
 
 
 def verify_type[T](data: Any, type_hint: type[T]) -> T:
@@ -31,7 +38,7 @@ def verify_type[T](data: Any, type_hint: type[T]) -> T:
 
         config = ConfigDict()
         hint: Any = type_hint
-        if is_typeddict(type_hint):
+        if _has_typed_dict(type_hint):
             config = ConfigDict(extra="allow")
             # pydantic refuses options for a TypedDict itself, but not for an alias of it
             type Alias = type_hint  # ty: ignore[invalid-type-form]

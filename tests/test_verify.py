@@ -1,5 +1,6 @@
 """Tests for the type verification."""
 
+import typing
 from typing import Any, TypedDict
 
 import pydantic
@@ -51,6 +52,25 @@ class Config(TypedDict):
 @pydantic.with_config(extra="forbid")
 class Closed(TypedDict):
     x: int
+
+
+class Box[T](TypedDict):
+    value: T
+
+
+@pytest.mark.parametrize(
+    ("type_hint", "data"),
+    [
+        (list[Item], [{"x": 1, "y": 2}]),
+        (dict[str, list[Item]], {"a": [{"x": 1, "y": 2}]}),
+        (Item | None, {"x": 1, "y": 2}),
+        (typing.Annotated[Item, "info"], {"x": 1, "y": 2}),
+        (Box[int], {"value": 1, "y": 2}),
+        (list[Box[Item]], [{"value": {"x": 1, "y": 2}, "z": 3}]),
+    ],
+)
+def test_verify_typed_dict_in_other_types(type_hint: Any, data: Any) -> None:
+    assert verify_type(data, type_hint) == data
 
 
 def test_verify_typed_dict_keeps_other_keys() -> None:
