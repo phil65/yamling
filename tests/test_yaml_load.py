@@ -57,6 +57,14 @@ def test_env_tag_with_braces(
     assert configz.load_yaml(f"host: !ENV {text}  # comment") == {"host": expected}
 
 
+@pytest.mark.parametrize("value", ["=", "<<"])
+def test_env_var_with_the_text_of_a_special_key(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("TEST_VAR", value)
+    assert configz.load_yaml("a: !ENV TEST_VAR", mode="safe") == {"a": value}
+
+
 @pytest.fixture
 def temp_yaml_file(tmp_path: pathlib.Path) -> pathlib.Path:
     content = "test: value"

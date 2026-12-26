@@ -52,6 +52,8 @@ _VALUE_TAGS = {f"tag:yaml.org,2002:{name}" for name in ("int", "float", "timesta
 def _construct_plain(loader: yaml.Loader, node: yaml.Node, value: str) -> Any:
     """Construct the value which an unquoted scalar with the given text has in place of a node."""
     tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
+    if value in {"=", "<<"}:  # have a meaning only as key of a mapping
+        tag = "tag:yaml.org,2002:str"
     plain = yaml.nodes.ScalarNode(tag, value, node.start_mark, node.end_mark)
     return loader.construct_object(plain)
 
