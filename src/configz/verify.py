@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, is_typeddict
 
 
 if TYPE_CHECKING:
@@ -10,7 +10,8 @@ def verify_type[T](data: Any, type_hint: type[T]) -> T:
 
     Args:
         data: Data to verify
-        type_hint: Type to verify against (including TypedDict)
+        type_hint: Type to verify against (including TypedDict). Keys that a TypedDict
+                   doesn't have are kept.
 
     Returns:
         The validated data
@@ -28,10 +29,18 @@ def verify_type[T](data: Any, type_hint: type[T]) -> T:
     try:
         from pydantic import ConfigDict, PydanticSchemaGenerationError, TypeAdapter
 
+        config = ConfigDict()
+        hint: Any = type_hint
+        if is_typeddict(type_hint):
+            config = ConfigDict(extra="allow")
+            # pydantic refuses options for a TypedDict itself, but not for an alias of it
+            type Alias = type_hint  # ty: ignore[invalid-type-form]
+            hint = Alias
         try:
-            adapter = TypeAdapter(type_hint)
+            adapter = TypeAdapter(hint, config=config or None)
         except PydanticSchemaGenerationError:  # plain classes: only check the instance
-            adapter = TypeAdapter(type_hint, config=ConfigDict(arbitrary_types_allowed=True))
+            config["arbitrary_types_allowed"] = True
+            adapter = TypeAdapter(hint, config=config)
         return adapter.validate_python(data)
     except Exception as e:
         msg = f"Data doesn't match type {type_hint.__name__}: {e}"
