@@ -218,6 +218,15 @@ def load[T](
                 msg = f"Failed to parse JSON data: {e}"
                 raise exceptions.ParsingError(msg, e) from e
 
+        case "toon":
+            import toon
+
+            try:
+                data = toon.decode(text, **kwargs)
+            except toon.ToonDecodeError as e:
+                msg = f"Failed to parse TOON data: {e}"
+                raise exceptions.ParsingError(msg, e) from e
+
         case "ini":
             try:
                 # A "%" is usually meant literally: no interpolation unless the caller asks for it
