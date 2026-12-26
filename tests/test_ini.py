@@ -69,3 +69,49 @@ def test_case_of_keys() -> None:
     text = f"TopLevel = 1\n{text}"
     data = load(text, "ini", optionxform=str)
     assert data == {"TopLevel": "1", "Service": {"ExecStart": "/bin/x"}}
+
+
+ENV_VALUES = ["", "abc", "a b", " a ", "a#b", "a #b", "a=b", "ü", "100%", "$HOME `x`"]
+QUOTED_ENV_VALUES = ["'", '"', 'it\'s a "x" ', "a\\nb", "a\nb", "it's\n", "\\'\r\n\t"]
+
+
+@pytest.mark.parametrize("value", [*ENV_VALUES, *QUOTED_ENV_VALUES])
+def test_env_files_can_be_saved(tmp_path: Path, value: str) -> None:
+    path = tmp_path / ".env"
+    data = {"First": "1", "NAME": value, "a.b": "x"}
+    dump_file(data, path)
+    assert load_file(path) == data
+
+
+def test_env_file_syntax(tmp_path: Path) -> None:
+    path = tmp_path / "prod.env"
+    dump_file({"A": 1, "B": "x y$Z", "C": "it's\n", "D": None}, path, skip_none=True)
+    assert path.read_text(encoding="utf-8") == "A=1\nB='x y$Z'\nC=\"it's\\n\"\n"
+    for data in ({"a b": 1}, {"#a": 1}, {"": 1}, {"a": 1, "s": {}}):
+        with pytest.raises(DumpingError):
+            dump_file(data, path, overwrite=True)
+    assert load_file(path) == {"A": "1", "B": "x y$Z", "C": "it's\n"}
+
+
+@pytest.mark.parametrize("name", ["a.conf", "a.ini", "a.properties"])
+def test_files_without_sections_can_be_saved(tmp_path: Path, name: str) -> None:
+    path = tmp_path / name
+    data: dict[str, Any] = {"port": "1", "host.name": "x y", "url": "https://x.y/?a=b"}
+    dump_file(data, path)
+    assert load_file(path) == data
+    dump_file({"Name": 1}, path, overwrite=True)
+    assert path.read_text(encoding="utf-8") == "Name = 1\n\n"
+    for key in ("#a", ";a", "[a]", "a=b", "a:b"):
+        with pytest.raises(DumpingError):
+            dump_file({key: 1}, path, overwrite=True)
+    with pytest.raises(DumpingError):
+        dump_file([1], path, overwrite=True)
+
+
+def test_keys_before_the_first_section(tmp_path: Path) -> None:
+    path = tmp_path / "a.conf"
+    path.write_text("a = 1\n[s]\nb = 2\n", encoding="utf-8")
+    data = load_file(path)
+    assert data == {"a": "1", "s": {"b": "2"}}
+    dump_file({"s": data["s"], "a": 1}, path, overwrite=True)
+    assert load_file(path) == data

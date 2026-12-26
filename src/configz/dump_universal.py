@@ -1,3 +1,4 @@
+import configparser
 import contextlib
 import dataclasses
 import enum
@@ -5,6 +6,7 @@ import importlib.util
 from io import StringIO
 import logging
 import pathlib
+import re
 from typing import TYPE_CHECKING, Any, get_args
 import uuid
 
@@ -60,6 +62,79 @@ def _to_plain(data: Any, *, no_null: bool = False, skip_none: bool = False, path
             return [_to_plain(v, path=f"{path}[{i}]", **options) for i, v in enumerate(data)]
         case _:
             return data
+
+
+def _to_ini_text(value: Any) -> str:
+    return str(value.value if isinstance(value, enum.Enum) else value)
+
+
+def _dump_ini(
+    data: Any, flat_format: str | None = None, skip_none: bool = False, **kwargs: Any
+) -> str:
+    """Dump a dictionary of sections as INI text.
+
+    Args:
+        data: The data to dump
+        flat_format: The suffix of the file. Allows keys at the top level, which are written
+                     before the first section. A ".env" file without sections gets the usual
+                     syntax of these files.
+        skip_none: Leave out keys whose value is `None`
+        **kwargs: Options for the parser
+    """
+    sections: dict[Any, dict[Any, Any]] = {}
+    top_level: dict[Any, Any] = {}
+    for key, value in data.items() if isinstance(data, dict) else ():
+        if isinstance(value, dict):
+            sections[key] = {k: v for k, v in value.items() if not (skip_none and v is None)}
+        elif not (skip_none and value is None):
+            top_level[key] = value
+    if not isinstance(data, dict) or (top_level and flat_format is None):
+        msg = "INI format requires dict of dicts structure"
+        raise exceptions.DumpingError(msg)
+    if top_level and flat_format == files.ENV_SUFFIX:
+        if sections:
+            msg = "A .env file can't have both sections and names outside of them"
+            raise exceptions.DumpingError(msg)
+        return _dump_env(top_level)
+
+    kwargs.setdefault("interpolation", None)  # as in `load`
+    optionxform = kwargs.pop("optionxform", str)  # keep the keys as they are
+    if top_level:
+        kwargs["allow_unnamed_section"] = True
+    parser = configparser.ConfigParser(**kwargs)
+    parser.optionxform = optionxform
+    for section, values in sections.items():
+        parser[str(section)] = {str(k): _to_ini_text(v) for k, v in values.items()}
+    if top_level:
+        parser.add_section(configparser.UNNAMED_SECTION)
+        for key, value in top_level.items():
+            if str(key).startswith(("#", ";", "!", "[")):
+                msg = f"The key {str(key)!r} would be read as a comment or section"
+                raise exceptions.DumpingError(msg)
+            parser.set(configparser.UNNAMED_SECTION, str(key), _to_ini_text(value))
+    output = StringIO()
+    parser.write(output)
+    return output.getvalue()
+
+
+_ENV_ESCAPES = {"\\": r"\\", '"': r"\"", "\n": r"\n", "\r": r"\r"}
+
+
+def _dump_env(data: dict[Any, Any]) -> str:
+    """Write `NAME=value` lines, with quotes around values which would be read differently."""
+    lines = []
+    for key, value in data.items():
+        name, text = str(key), _to_ini_text(value)
+        if not re.fullmatch(r"[^\s=#'\"]+", name):
+            msg = f"{name!r} can't be a name in a .env file"
+            raise exceptions.DumpingError(msg)
+        if not re.fullmatch(r"[^\s'\"#$`\\]*", text):
+            if re.search(r"['\n\r]", text):
+                text = f'"{re.sub(r'[\\"\n\r]', lambda m: _ENV_ESCAPES[m[0]], text)}"'
+            else:  # taken literally, also by programs which replace $NAME
+                text = f"'{text}'"
+        lines.append(f"{name}={text}\n")
+    return "".join(lines)
 
 
 def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
@@ -135,34 +210,8 @@ def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
             return toon.encode(_to_plain(data))  # type: ignore[no-any-return]
 
         case "ini":
-            import configparser
-
-            def validate_ini_structure(data: Any) -> None:
-                if not isinstance(data, dict):
-                    msg = "INI format requires dict of dicts structure"
-                    raise exceptions.DumpingError(msg)
-                for values in data.values():
-                    if not isinstance(values, dict):
-                        msg = "INI format requires dict of dicts structure"
-                        raise exceptions.DumpingError(msg)
-
             try:
-                assert isinstance(data, dict)
-                validate_ini_structure(data)
-                skip_none = kwargs.pop("skip_none", False)
-                kwargs.setdefault("interpolation", None)  # as in `load`
-                optionxform = kwargs.pop("optionxform", str)  # keep the keys as they are
-                parser = configparser.ConfigParser(**kwargs)
-                parser.optionxform = optionxform
-                for section, values in data.items():
-                    parser[str(section)] = {
-                        str(k): str(v.value if isinstance(v, enum.Enum) else v)
-                        for k, v in values.items()
-                        if not (skip_none and v is None)
-                    }
-                output = StringIO()
-                parser.write(output)
-                return output.getvalue()
+                return _dump_ini(data, **kwargs)
             except exceptions.DumpingError:
                 raise
             except Exception as e:
@@ -215,6 +264,8 @@ def dump_file(
         raise ValueError(msg)
 
     try:
+        if mode == "ini":  # as in `load_file`
+            kwargs.setdefault("flat_format", files.get_format_suffix(path_obj))
         text = dump(data, mode, **kwargs)
         file_path = to_upath(path)
         if file_path.exists() and not overwrite:
