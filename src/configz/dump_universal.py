@@ -1,7 +1,9 @@
 import dataclasses
+import datetime as dt
 import importlib.util
 from io import StringIO
 import logging
+import pathlib
 from typing import TYPE_CHECKING, Any, get_args
 
 from configz import consts, exceptions, typedefs
@@ -12,6 +14,33 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+def _to_json_types(data: Any) -> Any:
+    """Convert values which not every JSON backend knows (paths, sets, ...) like pydantic does.
+
+    Datetimes and arrays are left to the backend, which has options for them.
+    """
+    import pydantic
+    from pydantic_core import to_jsonable_python
+
+    if isinstance(data, pydantic.BaseModel):
+        data = data.model_dump()
+    elif dataclasses.is_dataclass(data) and not isinstance(data, type):
+        data = dataclasses.asdict(data)
+    match data:
+        case None | str() | int() | float() | dt.datetime():
+            return data
+        case dict():
+            return {key: _to_json_types(value) for key, value in data.items()}
+        case list() | tuple() | set() | frozenset():
+            return [_to_json_types(item) for item in data]
+        case pathlib.PurePath():
+            return str(data)
+    try:
+        return to_jsonable_python(data)
+    except Exception:  # noqa: BLE001
+        return data
 
 
 def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
@@ -68,7 +97,7 @@ def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
 
             try:
                 indent = kwargs.pop("indent", True)
-                return configz.dump_json(data, indent=indent, **kwargs)
+                return configz.dump_json(_to_json_types(data), indent=indent, **kwargs)
             except configz.JsonDumpError as e:
                 logger.exception("Failed to dump JSON data with json")
                 msg = f"Failed to dump data to JSON: {e}"
