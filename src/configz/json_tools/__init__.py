@@ -13,6 +13,7 @@ from upath import UPath
 
 from configz.json_tools.base import JsonDumpError, JsonLoadError
 from configz.parse_errors import ParseErrorInfo
+from configz.files import remove_byte_order_mark
 
 if TYPE_CHECKING:
     from configz.json_tools.base import JsonProviderBase
@@ -115,6 +116,8 @@ def load_json[T = Any](
         content = data  # type: ignore[assignment]
     else:
         content = data.read()
+    if isinstance(content, str | bytes):
+        content = remove_byte_order_mark(content)
     try:
         parsed_data = provider.load_json(content)
     except JsonLoadError as exc:
