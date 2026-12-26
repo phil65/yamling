@@ -19,7 +19,8 @@ ENV_VAR_PATTERN = re.compile(r"\{env:([^:}]+)(?::([^}]*))?\}")
 # What is not closed is one token up to the end of the text, which the JSON parser then refuses
 _JSONC_STRING = r'"(?:\\.|[^"\\])*+"?'
 _JSONC_TOKEN_RE = re.compile(rf"{_JSONC_STRING}|//[^\r\n]*|/\*.*?(\*/|\Z)", re.DOTALL)
-_JSONC_TRAILING_COMMA_RE = re.compile(rf"{_JSONC_STRING}|(,)(?=\s*[}}\]])", re.DOTALL)
+# A comma right after an opening bracket is not a trailing one, and stays for the parser to refuse
+_JSONC_TRAILING_COMMA_RE = re.compile(rf"{_JSONC_STRING}|[\[{{]\s*,|(,)(?=\s*[}}\]])", re.DOTALL)
 
 
 def _strip_jsonc(text: str) -> str:
@@ -67,10 +68,11 @@ def _parse_ini(text: str, flat_format: str | None = None, **kwargs: Any) -> dict
         if optionxform:
             parser.optionxform = optionxform  # ty: ignore[invalid-assignment]
         parser.read_string(text)
-        inherited = parser.defaults()
-        items = parser.items(configparser.UNNAMED_SECTION)
-        top_level = {key: value for key, value in items if inherited.get(key) != value}
-        parser.remove_section(configparser.UNNAMED_SECTION)
+        unnamed = configparser.UNNAMED_SECTION
+        # `items` also has the defaults, `remove_option` tells whether a key is the section's own
+        items = parser.items(unnamed)
+        top_level = {key: value for key, value in items if parser.remove_option(unnamed, key)}
+        parser.remove_section(unnamed)
 
     sections: dict[str, Any] = {}
     if defaults := parser.defaults():  # `items` also applies them to each section
@@ -94,11 +96,11 @@ def _parse_env(text: str) -> dict[str, str]:
     several lines, and escapes like `\n` if they are double quotes. `$NAME` is not replaced.
     """
     data: dict[str, str] = {}
-    lines = iter(enumerate(text.split("\n"), start=1))
+    lines = iter(enumerate(text.replace("\r\n", "\n").split("\n"), start=1))
     for number, line in lines:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        if (match := _ENV_ASSIGNMENT.fullmatch(line.strip())) is None:
+        if (match := _ENV_ASSIGNMENT.fullmatch(line.lstrip())) is None:
             msg = f"line {number} is not an assignment"
             raise configparser.Error(msg)
         name, value = match.groups()

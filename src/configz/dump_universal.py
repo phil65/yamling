@@ -68,6 +68,13 @@ def _to_ini_text(value: Any) -> str:
     return str(value.value if isinstance(value, enum.Enum) else value)
 
 
+def _check_ini_key(key: str, comment_prefixes: tuple[str, ...]) -> None:
+    """Refuse keys which would get lost or belong to something else when the text is read."""
+    if not key or key[0].isspace() or "\n" in key or key.startswith(comment_prefixes):
+        msg = f"{key!r} can't be a key in an INI file"
+        raise exceptions.DumpingError(msg)
+
+
 def _dump_ini(
     data: Any, flat_format: str | None = None, skip_none: bool = False, **kwargs: Any
 ) -> str:
@@ -99,20 +106,23 @@ def _dump_ini(
 
     kwargs.setdefault("interpolation", None)  # as in `load`
     optionxform = kwargs.pop("optionxform", str)  # keep the keys as they are
-    if top_level:
-        kwargs["allow_unnamed_section"] = True
+    comment_prefixes = tuple(kwargs.get("comment_prefixes", ("#", ";")) or ())
+    output = StringIO()
+    if top_level:  # with a parser of its own, as [DEFAULT] is written before any other section
+        options: dict[str, Any] = kwargs | {"allow_unnamed_section": True, "defaults": None}
+        parser = configparser.ConfigParser(**options)
+        parser.optionxform = optionxform
+        parser.add_section(configparser.UNNAMED_SECTION)
+        for key, value in top_level.items():
+            _check_ini_key(str(key), (*comment_prefixes, "!", "["))
+            parser.set(configparser.UNNAMED_SECTION, str(key), _to_ini_text(value))
+        parser.write(output)
     parser = configparser.ConfigParser(**kwargs)
     parser.optionxform = optionxform
     for section, values in sections.items():
+        for key in values:
+            _check_ini_key(str(key), comment_prefixes)
         parser[str(section)] = {str(k): _to_ini_text(v) for k, v in values.items()}
-    if top_level:
-        parser.add_section(configparser.UNNAMED_SECTION)
-        for key, value in top_level.items():
-            if str(key).startswith(("#", ";", "!", "[")):
-                msg = f"The key {str(key)!r} would be read as a comment or section"
-                raise exceptions.DumpingError(msg)
-            parser.set(configparser.UNNAMED_SECTION, str(key), _to_ini_text(value))
-    output = StringIO()
     parser.write(output)
     return output.getvalue()
 
@@ -125,7 +135,7 @@ def _dump_env(data: dict[Any, Any]) -> str:
     lines = []
     for key, value in data.items():
         name, text = str(key), _to_ini_text(value)
-        if not re.fullmatch(r"[^\s=#'\"]+", name):
+        if not re.fullmatch(r"[^\s=#'\"]+", name) or name.startswith(("[", ";")):
             msg = f"{name!r} can't be a name in a .env file"
             raise exceptions.DumpingError(msg)
         if not re.fullmatch(r"[^\s'\"#$`\\]*", text):

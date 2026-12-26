@@ -390,6 +390,20 @@ def test_load_file_properties_last_key_counts(tmp_path: Path) -> None:
     assert load_file(path) == {"a": "2"}
 
 
+@pytest.mark.parametrize("content", ["[,]", "{,}", "[ /* c */ , ]", '{"a": [\n,]}', "[1,,]"])
+def test_load_file_jsonc_comma_without_a_value(tmp_path: Path, content: str) -> None:
+    path = tmp_path / "a.jsonc"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ParsingError):
+        load_file(path)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_load_env_value_with_several_lines(newline: str) -> None:
+    text = newline.join(['MSG="a  ', "b  ", 'c"  ', "NEXT=1  ", ""])
+    assert load(text, "ini", flat_format=".env") == {"MSG": "a  \nb  \nc", "NEXT": "1"}
+
+
 @pytest.mark.parametrize("content", ["/* " * 60_000, '"' + '\\"' * 60_000, "[1] /*/"])
 def test_load_file_jsonc_not_closed(tmp_path: Path, content: str) -> None:
     path = tmp_path / "a.jsonc"
