@@ -54,3 +54,20 @@ def test_errors_in_included_files_name_that_file(tmp_path: Path, monkeypatch: py
         text = re.sub(r"\x1b\[\d+m|\n", "", text)
         assert "part.yaml:3:1" in text
         assert "main.yaml:3" not in text
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [("ok: true\nreleased: 2024-02-30", 1), ("x: !!int abc", 0)],
+)
+def test_invalid_scalar_values_are_parsing_errors_with_a_location(text: str, line: int) -> None:
+    """Invalid scalar values follow the same public error path as YAML syntax errors."""
+    with pytest.raises(configz.ParsingError) as exc_info:
+        configz.load(text, "yaml")
+
+    yaml_error = exc_info.value.original_error
+    assert isinstance(yaml_error, configz.YAMLError)
+    source_error = yaml_error.original_error
+    assert isinstance(source_error, yaml.constructor.ConstructorError)
+    assert source_error.problem_mark is not None
+    assert source_error.problem_mark.line == line
