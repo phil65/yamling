@@ -240,3 +240,60 @@ def test_dump_json_naive_datetime_error_type(backend: str) -> None:
 def test_dump_json_indent_override():
     """An explicit indent kwarg must override the JSON default instead of clashing."""
     assert dump({"a": 1}, "json", indent=False) == '{"a":1}'
+
+
+def test_failed_encoding_preserves_existing_file(tmp_path: Path):
+    target = tmp_path / "config.ini"
+    target.write_text("original")
+    with pytest.raises(DumpingError):
+        dump_file({"section": {"filename": "caf\udce9"}}, target, overwrite=True)
+    assert target.read_text() == "original"
+
+
+@pytest.mark.parametrize("yaml_only", [False, True])
+def test_failed_write_preserves_existing_file(tmp_path: Path, yaml_only: bool):
+    import subprocess
+    import sys
+
+    pytest.importorskip("resource")
+    target = tmp_path / "config.yaml"
+    target.write_text("original")
+    # Limit only the child process, so the actual write fails after a partial flush.
+    script = """
+import resource, signal, sys
+from configz import DumpingError, dump_file, dump_yaml_file
+
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+_, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+resource.setrlimit(resource.RLIMIT_FSIZE, (1024, hard))
+data = {"key": "x" * 8192}
+try:
+    if sys.argv[2] == "True":
+        dump_yaml_file(sys.argv[1], data, overwrite=True)
+    else:
+        dump_file(data, sys.argv[1], overwrite=True)
+except DumpingError:
+    sys.exit(0)
+sys.exit(1)
+"""
+    subprocess.run([sys.executable, "-c", script, str(target), str(yaml_only)], check=True)
+    assert target.read_text() == "original"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_overwrite_preserves_symlink_and_permissions(tmp_path: Path):
+    import os
+    import stat
+
+    if os.name == "nt":
+        pytest.skip("POSIX file permissions")
+    target = tmp_path / "original.yaml"
+    target.write_text("original")
+    mode = 0o640
+    target.chmod(mode)
+    link = tmp_path / "link.yaml"
+    link.symlink_to(target)
+    dump_file(SAMPLE_DICT, link, overwrite=True)
+    assert link.is_symlink()
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+    assert yaml.safe_load(target.read_text()) == SAMPLE_DICT

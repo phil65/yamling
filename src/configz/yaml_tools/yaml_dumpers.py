@@ -104,7 +104,7 @@ def dump_yaml_file(
         elif not file_path.parent.exists():
             msg = f"Directory does not exist: {file_path.parent}"
             raise exceptions.DumpingError(msg)  # noqa: TRY301
-        file_path.write_text(yaml_str, encoding="utf-8")
+        utils.write_config(file_path, yaml_str)
     except Exception as exc:
         msg = f"Failed to save configuration to {path}"
         raise DumpingError(msg) from exc
