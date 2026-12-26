@@ -71,6 +71,7 @@ def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
         **kwargs: Additional keyword arguments passed to the underlying dump functions.
                   For TOML and INI, `skip_none=True` leaves out keys whose value is `None`: TOML
                   has no such value (an error by default), and INI gets the text "None".
+                  For INI, `optionxform=str.lower` writes the keys in lower case.
 
     Returns:
         str: String containing the formatted data
@@ -150,7 +151,9 @@ def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
                 validate_ini_structure(data)
                 skip_none = kwargs.pop("skip_none", False)
                 kwargs.setdefault("interpolation", None)  # as in `load`
+                optionxform = kwargs.pop("optionxform", str)  # keep the keys as they are
                 parser = configparser.ConfigParser(**kwargs)
+                parser.optionxform = optionxform
                 for section, values in data.items():
                     parser[str(section)] = {
                         str(k): str(v.value if isinstance(v, enum.Enum) else v)

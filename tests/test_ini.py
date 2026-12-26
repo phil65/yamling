@@ -56,3 +56,16 @@ def test_known_suffix_after_env(tmp_path: Path) -> None:
     path.write_text("a", encoding="utf-8")
     with pytest.raises(ValueError, match="Could not determine format"):
         load_file(path)
+
+
+def test_case_of_keys() -> None:
+    text = "[Service]\nExecStart = /bin/x\n\n"
+    assert load(text, "ini") == {"Service": {"execstart": "/bin/x"}}
+    data = load(text, "ini", optionxform=str)
+    assert data == {"Service": {"ExecStart": "/bin/x"}}
+    assert dump(data, "ini") == text
+    assert dump(data, "ini", optionxform=str.lower) == text.replace("ExecStart", "execstart")
+    assert dump({"S": {"Key": 1, "key": 2}}, "ini") == "[S]\nKey = 1\nkey = 2\n\n"
+    text = f"TopLevel = 1\n{text}"
+    data = load(text, "ini", optionxform=str)
+    assert data == {"TopLevel": "1", "Service": {"ExecStart": "/bin/x"}}

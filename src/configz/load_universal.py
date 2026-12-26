@@ -49,7 +49,10 @@ def _parse_ini(text: str, flat_format: str | None = None, **kwargs: Any) -> dict
     """
     # A "%" is usually meant literally: no interpolation unless the caller asks for it
     kwargs.setdefault("interpolation", None)
+    optionxform = kwargs.pop("optionxform", None)  # no argument of the parser
     parser = configparser.ConfigParser(**kwargs)
+    if optionxform:
+        parser.optionxform = optionxform
     top_level: dict[str, str] = {}
     try:
         parser.read_string(text)
@@ -60,7 +63,9 @@ def _parse_ini(text: str, flat_format: str | None = None, **kwargs: Any) -> dict
             kwargs |= {"comment_prefixes": ("#", ";", "!"), "strict": False}
         parser = configparser.ConfigParser(allow_unnamed_section=True, **kwargs)
         if flat_format == ".properties":
-            parser.optionxform = str  # ty: ignore[invalid-assignment]
+            optionxform = optionxform or str
+        if optionxform:
+            parser.optionxform = optionxform  # ty: ignore[invalid-assignment]
         parser.read_string(text)
         inherited = parser.defaults()
         items = parser.items(configparser.UNNAMED_SECTION)
@@ -258,7 +263,9 @@ def load[T](
         inherit_from: Additional paths to inherit from, relative to the `resolve_inherit`
                       directory, or else to the working directory. These form the base layer,
                       meaning explicit INHERIT directives in the file take precedence.
-        **kwargs: Additional keyword arguments passed to the underlying load functions
+        **kwargs: Additional keyword arguments passed to the underlying load functions.
+                  For INI also `optionxform`: by default, all keys become lower case, `str`
+                  keeps them as they are.
 
     Returns:
         Parsed data structure, typed according to verify_type if provided
