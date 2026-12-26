@@ -225,3 +225,16 @@ def test_load_json_with_byte_order_mark(backend: Any) -> None:
     content = '{"a": 1}'.encode("utf-8-sig")
     for data in (content, content.decode(), io.BytesIO(content), io.StringIO(content.decode())):
         assert load_json(data, backend=backend) == {"a": 1}
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "column"),
+    [
+        ('{"é": @}', 1, 7),
+        ('{"🎨": 1,\n"x": @}\n', 2, 6),
+    ],
+)
+def test_msgspec_error_position_after_multibyte_text(text: str, line: int, column: int) -> None:
+    with pytest.raises(JsonLoadError) as exc_info:
+        load_json(text, backend="msgspec")
+    assert (exc_info.value.line, exc_info.value.column) == (line, column)

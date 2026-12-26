@@ -96,3 +96,15 @@ def test_errors_of_tag_handlers_are_not_changed() -> None:
     for text in ("x: !port 99999", "x: !port {number: 99999}"):
         with pytest.raises(ValueError, match="port out of range"):
             parser.load_yaml(text)
+
+
+def test_string_error_marks_use_document_lines():
+    pytest.importorskip("rich")
+    source = "a: 1\nb: 2\nc: 3\nd: 4\ne: [unclosed\nf: 6\n"
+    with pytest.raises(configz.YAMLError) as exc_info:
+        configz.load_yaml(source, mode=yaml.SafeLoader)
+    text = re.sub(r"\x1b\[[\d;]*m", "", exc_info.value.format())
+    assert "--> <string>:5:4" in text
+    assert "--> <string>:6:2" in text
+    assert "╭╴5 │ e: [unclosed\n│   │    ↑" in text
+    assert "╭╴6 │ f: 6\n│   │  ↑" in text

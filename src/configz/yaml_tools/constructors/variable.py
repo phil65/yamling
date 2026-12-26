@@ -1,24 +1,10 @@
 from typing import TYPE_CHECKING, Any
 
-from yaml.constructor import Constructor
+from yaml.constructor import Constructor, ConstructorError
 
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-
-
-class VariableReference:
-    """Represents a variable reference in YAML."""
-
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    def resolve(self, variables: Mapping[str, Any]) -> Any:
-        """Resolve variable value."""
-        if self.name not in variables:
-            msg = f"Missing variable: {self.name}"
-            raise KeyError(msg)
-        return variables[self.name]
 
 
 class ConfigConstructor(Constructor):
@@ -34,7 +20,10 @@ class ConfigConstructor(Constructor):
         if not isinstance(value, str):
             msg = f"Invalid variable reference: {value}"
             raise TypeError(msg)
-        return self.variables.get(value, VariableReference(value))
+        if value not in self.variables:
+            msg = f"undefined variable {value!r}"
+            raise ConstructorError(None, None, msg, node.start_mark)
+        return self.variables[value]
 
 
 if __name__ == "__main__":

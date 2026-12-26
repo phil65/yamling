@@ -74,3 +74,9 @@ def test_load_toml_with_byte_order_mark(tmp_path: Path, backend: Any) -> None:
     streams = (io.BytesIO(content), io.StringIO(content.decode()))
     for data in (path, upath.UPath(path), content, content.decode(), *streams):
         assert load_toml(data, backend=backend) == {"a": 1}
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_load_toml_missing_file(tmp_path: Path, backend: Any) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_toml(tmp_path / "missing.toml", backend=backend)

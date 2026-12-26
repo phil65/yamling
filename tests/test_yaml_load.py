@@ -270,3 +270,9 @@ def test_include_wildcard_with_url_base_uses_the_given_filesystem(
     constructor = yaml_loaders.get_include_constructor(fs=FakeHTTP(), base_dir="http://host:80")
     data = yaml_include.Data("lists/*.yaml", flatten=flatten)
     assert constructor.load(yaml.SafeLoader, data) == expected
+
+
+def test_undefined_variable():
+    with pytest.raises(configz.YAMLError, match="undefined variable 'prot'"):
+        configz.load_yaml("port: !var prot", variables={"port": 1})
+    assert configz.load_yaml("port: !var port", variables={"port": None}) == {"port": None}

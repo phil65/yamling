@@ -396,3 +396,20 @@ def test_load_file_jsonc_not_closed(tmp_path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
     with pytest.raises(ParsingError):  # and not after minutes
         load_file(path)
+
+
+def test_invalid_toon_array_length() -> None:
+    with pytest.raises(ParsingError):
+        load("items[2]: one", "toon")
+
+
+def test_load_file_preserves_isolated_filesystem():
+    import fsspec
+    from upath import UPath
+    from upathtools.filesystems.isolated_memory_fs import IsolatedMemoryFileSystem
+
+    fsspec.register_implementation("memiso", IsolatedMemoryFileSystem)
+    path = UPath("memiso://test/config.yaml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a: 1\n")
+    assert load_file(path) == {"a": 1}

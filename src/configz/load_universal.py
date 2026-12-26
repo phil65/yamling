@@ -177,12 +177,13 @@ def _resolve_inherit(
     context = deepmerge.DeepMerger()
     # Process inheritance in reverse order (last file is base configuration)
     for p_path in reversed(file_paths):
+        parent_mode = consts.FORMAT_MAPPING.get(files.get_format_suffix(upath.UPath(p_path)), mode)
         parent_cfg = (
             base_dir / p_path if not upath.UPath(p_path).is_absolute() else upath.UPath(p_path)
         )
         logger.debug("Loading parent configuration file %r relative to %r", parent_cfg, base_dir)
         parent_data = load_file(
-            parent_cfg, mode=mode, resolve_inherit=True, resolve_env_vars=resolve_env_vars
+            parent_cfg, mode=parent_mode, resolve_inherit=True, resolve_env_vars=resolve_env_vars
         )
         if parent_data is not None:  # an empty file
             data = context.merge(data, parent_data)
@@ -323,6 +324,15 @@ def load[T](
                 msg = f"Failed to parse JSON data: {e}"
                 raise exceptions.ParsingError(msg, e) from e
 
+        case "toon":
+            import toon
+
+            try:
+                data = toon.decode(text, **kwargs)
+            except toon.ToonDecodeError as e:
+                msg = f"Failed to parse TOON data: {e}"
+                raise exceptions.ParsingError(msg, e) from e
+
         case "ini":
             try:
                 data = _parse_ini(text, **kwargs)
@@ -448,9 +458,11 @@ def load_file[T](
     """
     import upath
 
-    p = os.fspath(path) if isinstance(path, os.PathLike) else path
-
-    path_obj = upath.UPath(p, **storage_options or {})
+    if isinstance(path, upath.UPath) and not storage_options:
+        path_obj = path
+    else:
+        p = os.fspath(path) if isinstance(path, os.PathLike) else path
+        path_obj = upath.UPath(p, **storage_options or {})
 
     # Determine format from extension if auto mode
     ext = files.get_format_suffix(path_obj)

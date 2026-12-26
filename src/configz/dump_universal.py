@@ -204,10 +204,16 @@ def dump(data: Any, mode: typedefs.SupportedFormats, **kwargs: Any) -> str:
                 raise exceptions.DumpingError(msg, e) from e
 
         case "toon":
-            import toon  # type: ignore[import-untyped]
+            import toon
 
-            assert isinstance(data, dict)
-            return toon.encode(_to_plain(data))  # type: ignore[no-any-return]
+            if not isinstance(data, dict):
+                msg = "TOON format requires a dict"
+                raise exceptions.DumpingError(msg)
+            try:
+                return toon.encode(_to_plain(data), **kwargs)
+            except (TypeError, ValueError) as e:
+                msg = f"Failed to dump data to TOON: {e}"
+                raise exceptions.DumpingError(msg, e) from e
 
         case "ini":
             try:

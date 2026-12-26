@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from configz import load_file
 from configz.yaml_tools.yaml_loaders import load_yaml_file
 
 
@@ -232,3 +233,22 @@ def test_variables_parameter(tmp_path: Path) -> None:
     assert result["name"] == "john_doe"
     assert result["age"] == 25
     assert result["active"] is True
+
+
+def test_inheritance_uses_parent_file_format(tmp_path: Path) -> None:
+    """Inherited files are parsed according to their own extension."""
+    (tmp_path / "base.toml").write_text("name = 'base'\n")
+    (tmp_path / "base.ini").write_text("[parent]\nname = base\n")
+    (tmp_path / "base.yaml").write_text("name: base\n")
+    (tmp_path / "child.yaml").write_text("INHERIT: [base.toml, base.ini, base.yaml]\nchild: true\n")
+
+    result = load_file(tmp_path / "child.yaml")
+
+    assert result == {"name": "base", "parent": {"name": "base"}, "child": True}
+
+
+def test_inheritance_from_env_file(tmp_path: Path) -> None:
+    """A file called just `.env` has no suffix, but a format."""
+    (tmp_path / ".env").write_text("NAME='a b'\n")
+    (tmp_path / "child.toml").write_text("INHERIT = '.env'\nchild = true\n")
+    assert load_file(tmp_path / "child.toml") == {"NAME": "a b", "child": True}
