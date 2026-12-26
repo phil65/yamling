@@ -348,9 +348,11 @@ def load_file[T](
     """
     import upath
 
-    p = os.fspath(path) if isinstance(path, os.PathLike) else path
-
-    path_obj = upath.UPath(p, **storage_options or {})
+    if isinstance(path, upath.UPath) and not storage_options:
+        path_obj = path
+    else:
+        p = os.fspath(path) if isinstance(path, os.PathLike) else path
+        path_obj = upath.UPath(p, **storage_options or {})
 
     # Determine format from extension if auto mode
     if mode == "auto":
