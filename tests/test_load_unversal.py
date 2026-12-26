@@ -260,3 +260,15 @@ def test_load_file_with_byte_order_mark(tmp_path: Path, ext: str, body: str):
 def test_invalid_toon_array_length() -> None:
     with pytest.raises(ParsingError):
         load("items[2]: one", "toon")
+
+
+def test_load_file_preserves_isolated_filesystem():
+    import fsspec
+    from upath import UPath
+    from upathtools.filesystems.isolated_memory_fs import IsolatedMemoryFileSystem
+
+    fsspec.register_implementation("memiso", IsolatedMemoryFileSystem)
+    path = UPath("memiso://test/config.yaml")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("a: 1\n")
+    assert load_file(path) == {"a": 1}
