@@ -57,12 +57,13 @@ def test_env_tag_with_braces(
     assert configz.load_yaml(f"host: !ENV {text}  # comment") == {"host": expected}
 
 
-@pytest.mark.parametrize("value", ["=", "<<"])
+@pytest.mark.parametrize("value", ["=", "<<", "*", "&", "!"])
 def test_env_var_with_the_text_of_a_special_key(
     monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     monkeypatch.setenv("TEST_VAR", value)
     assert configz.load_yaml("a: !ENV TEST_VAR", mode="safe") == {"a": value}
+    assert configz.load_yaml(f"a: !ENV ${{MISSING_VAR:{value}}}", mode="safe") == {"a": value}
 
 
 @pytest.fixture
@@ -270,6 +271,18 @@ def test_include_wildcard_with_url_base_uses_the_given_filesystem(
     constructor = yaml_loaders.get_include_constructor(fs=FakeHTTP(), base_dir="http://host:80")
     data = yaml_include.Data("lists/*.yaml", flatten=flatten)
     assert constructor.load(yaml.SafeLoader, data) == expected
+
+
+@pytest.mark.parametrize("urlpath", ["lists/a.yaml", "lists/*.yaml"])
+def test_include_with_url_base_passes_the_parameters_on(
+    monkeypatch: pytest.MonkeyPatch, urlpath: str
+) -> None:
+    fs = FakeHTTP(skip_instance_cache=True)
+    monkeypatch.setattr(fs, "files", {"http://host:80/lists/a.yaml": "é"})
+    constructor = yaml_loaders.get_include_constructor(fs=fs, base_dir="http://host:80")
+    params = {"mode": "r", "encoding": "latin-1"}  # the file is in UTF-8
+    result = constructor.load(yaml.SafeLoader, yaml_include.Data(urlpath, mapping_params=params))
+    assert result == (["Ã©"] if "*" in urlpath else "Ã©")
 
 
 def test_undefined_variable():

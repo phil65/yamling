@@ -52,7 +52,7 @@ _VALUE_TAGS = {f"tag:yaml.org,2002:{name}" for name in ("int", "float", "timesta
 def _construct_plain(loader: yaml.Loader, node: yaml.Node, value: str) -> Any:
     """Construct the value which an unquoted scalar with the given text has in place of a node."""
     tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
-    if value in {"=", "<<"}:  # have a meaning only as key of a mapping
+    if value in {"=", "<<", "*", "&", "!"}:  # have tags of their own, but aren't values
         tag = "tag:yaml.org,2002:str"
     plain = yaml.nodes.ScalarNode(tag, value, node.start_mark, node.end_mark)
     return loader.construct_object(plain)
@@ -230,7 +230,9 @@ def _include_constructor_class() -> type[yaml_include.Constructor]:
                     if WILDCARDS_PATTERN.match(urlsplit(joined).path):
                         items: list[Any] = []
                         for path in self.fs.glob(joined):  # not a new filesystem without options
-                            with self.fs.open(path) as of_:
+                            with self.fs.open(
+                                path, *data.sequence_params, **data.mapping_params
+                            ) as of_:
                                 item = load_open_file(of_, loader_type, path, self.custom_loader)
                             items.extend(item) if data.flatten else items.append(item)
                         return items
