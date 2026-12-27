@@ -49,11 +49,15 @@ YAMLInput = str | bytes | SupportsRead[str] | SupportsRead[bytes]
 _VALUE_TAGS = {f"tag:yaml.org,2002:{name}" for name in ("int", "float", "timestamp")}
 
 
-def _construct_plain(loader: yaml.Loader, node: yaml.Node, value: str) -> Any:
+def _construct_plain(
+    loader: yaml.Loader, node: yaml.Node, value: str, *, render: bool = False
+) -> Any:
     """Construct the value which an unquoted scalar with the given text has in place of a node."""
     tag = loader.resolve(yaml.nodes.ScalarNode, value, (True, False))  # type: ignore[no-untyped-call]
     if value in {"=", "<<", "*", "&", "!"}:  # have tags of their own, but aren't values
         tag = "tag:yaml.org,2002:str"
+    if tag == "tag:yaml.org,2002:str" and not render:
+        return value
     plain = yaml.nodes.ScalarNode(tag, value, node.start_mark, node.end_mark)
     return loader.construct_object(plain)
 
@@ -81,7 +85,7 @@ def get_env_constructor(loader: yaml.Loader, node: yaml.Node) -> Any:
             if var_name.startswith("${") and var_name.endswith("}"):
                 var_name, separator, fallback = var_name[2:-1].partition(":")
                 if separator:
-                    default = _construct_plain(loader, node, fallback)
+                    default = _construct_plain(loader, node, fallback, render=True)
             env_vars = [var_name]
 
         case yaml.nodes.SequenceNode():
