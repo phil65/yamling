@@ -130,6 +130,8 @@ def _resolve_inherit(
     mode: typedefs.SupportedFormats,
     inherit_from: list[str] | str | None = None,
     resolve_env_vars: bool = False,
+    load_kwargs: dict[str, Any] | None = None,
+    load_kwargs_mode: typedefs.SupportedFormats | None = None,
 ) -> Any:
     """Resolve INHERIT directive in YAML data.
 
@@ -141,6 +143,8 @@ def _resolve_inherit(
         inherit_from: Additional paths to inherit from. These form the base layer,
                       meaning explicit INHERIT directives in the file take precedence.
         resolve_env_vars: Whether to resolve {env:VAR_NAME} patterns in the parent files
+        load_kwargs: Extra keyword arguments to pass when loading parent files of the same format
+        load_kwargs_mode: Format that `load_kwargs` belong to
 
     Returns:
         Merged configuration data
@@ -179,13 +183,17 @@ def _resolve_inherit(
     context = deepmerge.DeepMerger()
     # Process inheritance in reverse order (last file is base configuration)
     for p_path in reversed(file_paths):
-        parent_mode = consts.FORMAT_MAPPING.get(files.get_format_suffix(upath.UPath(p_path)), mode)
-        parent_cfg = (
-            base_dir / p_path if not upath.UPath(p_path).is_absolute() else upath.UPath(p_path)
-        )
+        p_upath = upath.UPath(p_path)
+        parent_mode = consts.FORMAT_MAPPING.get(files.get_format_suffix(p_upath), mode)
+        parent_cfg = base_dir / p_path if not p_upath.is_absolute() else p_upath
         logger.debug("Loading parent configuration file %r relative to %r", parent_cfg, base_dir)
-        parent_data = load_file(
-            parent_cfg, mode=parent_mode, resolve_inherit=True, resolve_env_vars=resolve_env_vars
+        parent_data = _load_file(
+            parent_cfg,
+            mode=parent_mode,
+            resolve_inherit=True,
+            resolve_env_vars=resolve_env_vars,
+            load_kwargs=load_kwargs,
+            load_kwargs_mode=load_kwargs_mode,
         )
         if parent_data is not None:  # an empty file
             data = context.merge(data, parent_data)
@@ -368,6 +376,8 @@ def load[T](
                 mode=mode,
                 inherit_from=inherit_from,
                 resolve_env_vars=resolve_env_vars,
+                load_kwargs=kwargs or None,
+                load_kwargs_mode=mode if kwargs else None,
             )
 
     if verify_type is not None:
@@ -377,6 +387,76 @@ def load[T](
             msg = f"Data loaded from {mode} format doesn't match expected type: {e}"
             raise TypeError(msg) from e
     return data
+
+
+def _load_file[T](
+    path: JoinablePathLike,
+    mode: typedefs.FormatType = "auto",
+    *,
+    storage_options: dict[str, Any] | None = None,
+    verify_type: type[T] | None = None,
+    resolve_inherit: bool = True,
+    resolve_env_vars: bool = False,
+    inherit_from: list[str] | str | None = None,
+    load_kwargs: dict[str, Any] | None = None,
+    load_kwargs_mode: typedefs.SupportedFormats | None = None,
+) -> Any | T:
+    import upath
+
+    if isinstance(path, upath.UPath) and not storage_options:
+        path_obj = path
+    else:
+        p = os.fspath(path) if isinstance(path, os.PathLike) else path
+        path_obj = upath.UPath(p, **storage_options or {})
+
+    # Determine format from extension if auto mode
+    ext = files.get_format_suffix(path_obj)
+    if mode == "auto":
+        detected_mode = consts.FORMAT_MAPPING.get(ext)
+        if detected_mode is None:
+            msg = f"Could not determine format from file extension: {path}"
+            raise ValueError(msg)
+        mode = detected_mode
+
+    # At this point, mode can't be "auto"
+    if mode not in get_args(typedefs.SupportedFormats):
+        msg = f"Unsupported format: {mode}"
+        raise ValueError(msg)
+
+    try:
+        text = path_obj.read_text(encoding="utf-8-sig")  # tolerate a BOM (Windows editors)
+        if mode == "json" and ext == ".jsonc":
+            text = _strip_jsonc(text)
+        effective_kwargs = dict(load_kwargs) if load_kwargs and load_kwargs_mode == mode else {}
+        if mode == "ini":
+            effective_kwargs["flat_format"] = ext
+        data = load(text, mode, resolve_env_vars=resolve_env_vars, **effective_kwargs)
+        if resolve_inherit or inherit_from:
+            data = _resolve_inherit(
+                data,
+                path_obj.parent,
+                mode=mode,
+                inherit_from=inherit_from,
+                resolve_env_vars=resolve_env_vars,
+                load_kwargs=load_kwargs,
+                load_kwargs_mode=load_kwargs_mode,
+            )
+        if verify_type is not None:  # after the inheritance: parents may add required keys
+            try:
+                data = verify.verify_type(data, verify_type)
+            except TypeError as e:
+                msg = f"Data loaded from {path} doesn't match expected type: {e}"
+                raise TypeError(msg) from e
+    except (OSError, FileNotFoundError, PermissionError) as e:
+        logger.exception("Failed to read file %r", path)
+        msg = f"Failed to read file {path}: {e!s}"
+        raise
+    except Exception as e:
+        logger.exception("Failed to load file %r as %s", path, mode)
+        msg = f"Failed to load {path} as {mode} format: {e!s}"
+        raise
+    else:
+        return data
 
 
 @overload
@@ -458,58 +538,15 @@ def load_file[T](
         )
         ```
     """
-    import upath
-
-    if isinstance(path, upath.UPath) and not storage_options:
-        path_obj = path
-    else:
-        p = os.fspath(path) if isinstance(path, os.PathLike) else path
-        path_obj = upath.UPath(p, **storage_options or {})
-
-    # Determine format from extension if auto mode
-    ext = files.get_format_suffix(path_obj)
-    if mode == "auto":
-        detected_mode = consts.FORMAT_MAPPING.get(ext)
-        if detected_mode is None:
-            msg = f"Could not determine format from file extension: {path}"
-            raise ValueError(msg)
-        mode = detected_mode
-
-    # At this point, mode can't be "auto"
-    if mode not in get_args(typedefs.SupportedFormats):
-        msg = f"Unsupported format: {mode}"
-        raise ValueError(msg)
-
-    try:
-        text = path_obj.read_text(encoding="utf-8-sig")  # tolerate a BOM (Windows editors)
-        if mode == "json" and ext == ".jsonc":
-            text = _strip_jsonc(text)
-        load_kwargs: dict[str, Any] = {"flat_format": ext} if mode == "ini" else {}
-        data = load(text, mode, resolve_env_vars=resolve_env_vars, **load_kwargs)
-        if resolve_inherit or inherit_from:
-            data = _resolve_inherit(
-                data,
-                path_obj.parent,
-                mode=mode,
-                inherit_from=inherit_from,
-                resolve_env_vars=resolve_env_vars,
-            )
-        if verify_type is not None:  # after the inheritance: parents may add required keys
-            try:
-                data = verify.verify_type(data, verify_type)
-            except TypeError as e:
-                msg = f"Data loaded from {path} doesn't match expected type: {e}"
-                raise TypeError(msg) from e
-    except (OSError, FileNotFoundError, PermissionError) as e:
-        logger.exception("Failed to read file %r", path)
-        msg = f"Failed to read file {path}: {e!s}"
-        raise
-    except Exception as e:
-        logger.exception("Failed to load file %r as %s", path, mode)
-        msg = f"Failed to load {path} as {mode} format: {e!s}"
-        raise
-    else:
-        return data
+    return _load_file(
+        path,
+        mode=mode,
+        storage_options=storage_options,
+        verify_type=verify_type,
+        resolve_inherit=resolve_inherit,
+        resolve_env_vars=resolve_env_vars,
+        inherit_from=inherit_from,
+    )
 
 
 if __name__ == "__main__":
