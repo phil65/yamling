@@ -443,3 +443,44 @@ def test_load_inherit_from_without_directory(tmp_path: Path, monkeypatch: pytest
     # a string has no directory for its own INHERIT key
     data = configz.load("INHERIT: other.yaml", "yaml", inherit_from="base.yaml")
     assert data == {"INHERIT": "other.yaml", "a": 1}
+
+
+def test_load_yaml_inherit_forwards_yaml_options(tmp_path: Path) -> None:
+    """`load(..., 'yaml', ...)` passes YAML options through to inherited YAML files."""
+    import minijinja
+
+    (tmp_path / "grand.yaml").write_text("port: !var port\n")
+    (tmp_path / "base.yaml").write_text("INHERIT: grand.yaml\ngreeting: 'Hello {{ name }}'\n")
+    (tmp_path / "extra.toml").write_text("toml_key = 'ok'\n")
+    (tmp_path / "with_env.yaml").write_text("val: !ENV SOME_VAR\n")
+
+    env = minijinja.Environment(globals={"name": "Ann"})
+    options = {"resolve_strings": True, "jinja_env": env, "variables": {"port": 80}}
+
+    text = "INHERIT: [extra.toml, base.yaml]\nown: '{{ name }}'\n"
+    expected = {"toml_key": "ok", "port": 80, "greeting": "Hello Ann", "own": "Ann"}
+    assert configz.load(text, "yaml", resolve_inherit=tmp_path, **options) == expected
+    assert configz.load(
+        "INHERIT: base.yaml\nown: '{{ name }}'\n", "yaml", resolve_inherit=tmp_path, **options
+    ) == configz.load_yaml(
+        "INHERIT: base.yaml\nown: '{{ name }}'\n", resolve_inherit=tmp_path, **options
+    )
+
+    # Also applies to inherit_from
+    data = configz.load(
+        "own: '{{ name }}'\n",
+        "yaml",
+        resolve_inherit=tmp_path,
+        inherit_from="base.yaml",
+        **options,
+    )
+    assert data == {"port": 80, "greeting": "Hello Ann", "own": "Ann"}
+
+    # Disabling !ENV also applies to inherited YAML files
+    with pytest.raises(configz.ParsingError):
+        configz.load(
+            "INHERIT: with_env.yaml\na: 1\n",
+            "yaml",
+            resolve_inherit=tmp_path,
+            enable_env=False,
+        )

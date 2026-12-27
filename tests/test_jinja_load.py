@@ -470,3 +470,33 @@ def test_exceptions_of_template_functions_are_raised() -> None:
     for text in ("password: '{{ get_secret() }}'", "'{{ get_secret() }}': 1"):
         with pytest.raises(ValueError, match="store is down"):
             load_yaml(text, resolve_strings=True, resolve_dict_keys=True, jinja_env=env)
+
+
+@pytest.mark.parametrize("secret", ["ab{#c#}de", "p{{ name }}q", "p{{x}}q", "s3cr{%et"])
+def test_env_var_values_are_not_rendered_as_templates(
+    monkeypatch: pytest.MonkeyPatch, basic_jinja_env: minijinja.Environment, secret: str
+) -> None:
+    """Environment variable values must not be treated as MiniJinja templates."""
+    monkeypatch.setenv("DB_PASSWORD", secret)
+    monkeypatch.setenv("DB_PORT", "5432")
+    monkeypatch.setenv("DB_SSL", "true")
+    monkeypatch.delenv("UNSET_VAR", raising=False)
+    yaml_text = dedent("""
+        direct: !ENV DB_PASSWORD
+        braced: !ENV ${DB_PASSWORD:fallback}
+        seq: !ENV [DB_PASSWORD, fallback]
+        port: !ENV DB_PORT
+        ssl: !ENV DB_SSL
+        default_seq: !ENV [UNSET_VAR, '{{ name }}']
+        default_braced: !ENV "${UNSET_VAR:{{ name }}}"
+    """)
+    result = load_yaml(yaml_text, resolve_strings=True, jinja_env=basic_jinja_env)
+    assert result == {
+        "direct": secret,
+        "braced": secret,
+        "seq": secret,
+        "port": 5432,
+        "ssl": True,
+        "default_seq": "John",
+        "default_braced": "John",
+    }
