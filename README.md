@@ -103,6 +103,9 @@ database:
   host: !ENV ${DB_HOST:localhost}  # with default value
 ```
 
+The value of the variable is read like a value without quotes in the YAML file: `5432` becomes a
+number and `yes` becomes `True`, but also the password `0123` becomes 83.
+
 ### Template Resolution
 
 configz can resolve [MiniJinja](https://github.com/mitsuhiko/minijinja) templates in YAML:

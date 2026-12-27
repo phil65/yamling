@@ -1,5 +1,6 @@
 """TOMLLIB provider implementation."""
 
+import codecs
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
 import re
@@ -54,7 +55,7 @@ class TomlLibProvider(TomlProviderBase):
             source_content: str | None = None
             match data:
                 case Path() | UPath():
-                    content = data.read_bytes()
+                    content = data.read_bytes().removeprefix(codecs.BOM_UTF8)
                     source_content = content.decode(errors="replace")
                     return tomllib.load(BytesIO(content))
                 case TextIOWrapper():
@@ -67,7 +68,7 @@ class TomlLibProvider(TomlProviderBase):
                 case str():
                     source_content = data
                     return tomllib.loads(data)
-        except tomllib.TOMLDecodeError as exc:
+        except ValueError as exc:
             msg, line, column = _extract_tomllib_error_info(exc, source_content)
             source_path: str | Path | None = (
                 str(data) if isinstance(data, UPath) else (data if isinstance(data, Path) else None)

@@ -10,6 +10,7 @@ from configz.exceptions import DumpingError
 
 if TYPE_CHECKING:
     from upath.types import JoinablePathLike
+    import yaml
 
     from configz import typedefs
 
@@ -37,6 +38,14 @@ def map_class_to_builtin_type(
     dumper_class.add_representer(class_type, representer)
 
 
+def _represent_set(dumper: yaml.Dumper, data: set[Any]) -> yaml.Node:
+    try:  # the order of a set is another one in each process
+        items = sorted(data)
+    except TypeError:
+        items = list(data)
+    return dumper.represent_mapping("tag:yaml.org,2002:set", dict.fromkeys(items))
+
+
 def dump_yaml(
     obj: Any,
     class_mappings: dict[type, type] | None = None,
@@ -53,7 +62,8 @@ def dump_yaml(
         indent: Indentation level for YAML output
         default_flow_style: Whether to use flow style for YAML output
         allow_unicode: Whether to allow unicode characters in YAML output
-        kwargs: Additional arguments for yaml.dump
+        kwargs: Additional arguments for yaml.dump. Mappings keep their order, unless
+                `sort_keys` is True.
 
     Returns:
         YAML string representation
@@ -61,6 +71,7 @@ def dump_yaml(
     import yaml
 
     dumper_cls = utils.create_subclass(yaml.Dumper)
+    dumper_cls.add_representer(set, _represent_set)
     if class_mappings:
         for class_type, target_type in class_mappings.items():
             map_class_to_builtin_type(dumper_cls, class_type, target_type)
@@ -74,6 +85,7 @@ def dump_yaml(
     kwargs = kwargs or {}
     if default_flow_style is not None:
         kwargs["default_flow_style"] = default_flow_style
+    kwargs.setdefault("sort_keys", False)
     return yaml.dump(  # type: ignore[no-any-return]
         obj,
         Dumper=dumper_cls,

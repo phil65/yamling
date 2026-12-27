@@ -60,6 +60,22 @@ def test_dump_toml_names_the_missing_package(monkeypatch: pytest.MonkeyPatch) ->
         dump_toml({"a": 1}, backend="tomllib")
 
 
+@pytest.mark.parametrize("data", ["a = " + "1" * 5000, b"a = \xff"])
+def test_tomllib_wraps_value_errors_as_toml_load_errors(data: str | bytes) -> None:
+    with pytest.raises(TomlLoadError):
+        load_toml(data, backend="tomllib")
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_load_toml_with_byte_order_mark(tmp_path: Path, backend: Any) -> None:
+    path = tmp_path / "test.toml"
+    path.write_text("a = 1", encoding="utf-8-sig")
+    content = path.read_bytes()
+    streams = (io.BytesIO(content), io.StringIO(content.decode()))
+    for data in (path, upath.UPath(path), content, content.decode(), *streams):
+        assert load_toml(data, backend=backend) == {"a": 1}
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_load_toml_missing_file(tmp_path: Path, backend: Any) -> None:
     with pytest.raises(FileNotFoundError):

@@ -12,6 +12,7 @@ from upath import UPath
 
 from configz.toml_tools.base import TomlDumpError, TomlLoadError
 from configz.parse_errors import ParseErrorInfo
+from configz.files import remove_byte_order_mark
 
 if TYPE_CHECKING:
     from configz.toml_tools.base import TomlProviderBase
@@ -113,6 +114,8 @@ def load_toml[T = dict[str, Any]](
             msg = f"Expected a string, bytes, a path or a file object, got {type(data).__name__}"
             raise TypeError(msg)
         data = data.read()
+    if isinstance(data, str | bytes):
+        data = remove_byte_order_mark(data)
     parsed_data = provider.load_toml(data)
 
     if return_type is not None:
