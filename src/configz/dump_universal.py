@@ -12,7 +12,7 @@ import uuid
 
 import upath
 
-from configz import consts, exceptions, files, typedefs
+from configz import consts, exceptions, files, typedefs, utils
 
 
 if TYPE_CHECKING:
@@ -292,7 +292,7 @@ def dump_file(
         elif not file_path.parent.exists():
             msg = f"Directory does not exist: {file_path.parent}"
             raise exceptions.DumpingError(msg)  # noqa: TRY301
-        file_path.write_text(text, encoding="utf-8")
+        utils.write_config(file_path, text)
 
     except (OSError, PermissionError) as e:
         logger.exception("Failed to write file %r", path)
